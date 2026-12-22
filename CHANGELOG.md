@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+### Added
+- Implemented `src/drone_analyst/video_ingest.py` with OpenCV frame sampling, grayscale motion-delta scoring, JPEG base64 encoding, telemetry alignment, and synthetic patrol MP4 generator.
+- Implemented `src/drone_analyst/graphs/qa_graph.py` providing the LangGraph tool-calling `AnalystQAAgent` grounded in Qdrant semantic/time tools and SQLite alert/summary tools.
+- Added unit and integration tests in `tests/test_video_and_qa.py` covering MP4 ingestion, motion gating, and Q&A follow-ups.
+
 ## [0.4.0] - 2026-12-23
 ### Added
 - Implemented `src/drone_analyst/telemetry.py` with 3 built-in benchmark patrol scenarios (`standard_gate_and_garage`, `midnight_intrusion_stress`, `false_positive_noise_test`) and custom frame+telemetry normalizers.
