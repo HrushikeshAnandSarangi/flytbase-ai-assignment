@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+### Added
+- Implemented `src/drone_analyst/benchmark.py` with `run_three_mode_benchmark`, Markdown trade-off formatter, and CLI flags (`--mode hybrid|arch2|arch3`, `--compare-all`).
+- Added `POST /api/benchmark` endpoint in `src/drone_analyst/app.py`.
+- Added comprehensive benchmark, Qdrant phrasing-drift Re-ID, curfew/reflex edge-case, and API error-handling tests in `tests/test_benchmark_and_edge_cases.py`.
+
 ## [0.6.0] - 2026-12-23
 ### Added
 - Implemented `src/drone_analyst/app.py` with FastAPI endpoints (`/health`, `/api/scenarios`, `/api/runs`, `/api/patrol/scenario`, `/api/patrol/stream` SSE, `/api/patrol/video`, `/api/frames/search`, `/api/qa`, `/api/comparison`) and automatic startup demo seeding.

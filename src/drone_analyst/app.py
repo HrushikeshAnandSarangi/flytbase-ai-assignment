@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from drone_analyst.benchmark import run_three_mode_benchmark
 from drone_analyst.config import PipelineMode, Settings, get_settings
 from drone_analyst.embeddings import EmbeddingService
 from drone_analyst.graphs.patrol_graph import PatrolRunner
@@ -258,6 +259,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     def api_comparison(scenario_name: str | None = None) -> dict[str, Any]:
         svc = get_services()
         return {"comparisons": svc.sqlite.get_mode_comparison(scenario_name=scenario_name)}
+
+    @app.post("/api/benchmark")
+    def api_run_benchmark(scenario_id: str = "standard_gate_and_garage") -> dict[str, Any]:
+        svc = get_services()
+        try:
+            return run_three_mode_benchmark(svc.make_runner(), scenario_id=scenario_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return app
 
