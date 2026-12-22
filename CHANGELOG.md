@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+### Added
+- Implemented `src/drone_analyst/app.py` with FastAPI endpoints (`/health`, `/api/scenarios`, `/api/runs`, `/api/patrol/scenario`, `/api/patrol/stream` SSE, `/api/patrol/video`, `/api/frames/search`, `/api/qa`, `/api/comparison`) and automatic startup demo seeding.
+- Built the tactical dark-mode Operations Dashboard UI (`src/drone_analyst/static/index.html`, `src/drone_analyst/static/app.js`) with `pipeline_mode` switcher (`hybrid` | `arch2` | `arch3`), SSE live event feed, video/custom stream runner, Qdrant frame search, Analyst Q&A chat, and 3-mode comparison matrix.
+- Added FastAPI integration tests in `tests/test_api.py`.
+
 ## [0.5.0] - 2026-12-23
 ### Added
 - Implemented `src/drone_analyst/video_ingest.py` with OpenCV frame sampling, grayscale motion-delta scoring, JPEG base64 encoding, telemetry alignment, and synthetic patrol MP4 generator.

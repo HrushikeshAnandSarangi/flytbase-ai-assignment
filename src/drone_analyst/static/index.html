@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FlytBase Drone Security Analyst Agent</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background-color: #070b12; color: #e2e8f0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .card { background: #0f1623; border: 1px solid #1e293b; border-radius: 0.75rem; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 999px; }
+  </style>
+</head>
+<body class="min-h-screen antialiased">
+  <!-- Header -->
+  <header class="border-b border-slate-800/90 bg-slate-950/80 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="h-9 w-9 rounded-lg bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-300 font-bold">
+          FB
+        </div>
+        <div>
+          <h1 class="text-base font-semibold tracking-tight text-white">Drone Security Analyst Agent</h1>
+          <p class="text-xs text-slate-400">Dual-Path Reflex + LangGraph + Conditional Critic + Qdrant + LangSmith</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span id="badge-provider" class="px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">LLM: loading...</span>
+        <span id="badge-qdrant" class="px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Qdrant: loading...</span>
+        <span id="badge-langsmith" class="px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">LangSmith: checking...</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 py-5 space-y-5">
+    <!-- Control Deck -->
+    <section class="card p-4 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+        <div class="flex items-center gap-2">
+          <button data-tab="scenario" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">1. Scenario Patrol</button>
+          <button data-tab="video" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200">2. Video Upload / Sample MP4</button>
+          <button data-tab="custom" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200">3. Custom Frame + Telemetry</button>
+        </div>
+
+        <!-- Pipeline Mode Flag Selector -->
+        <div class="flex items-center gap-2">
+          <span class="text-xs text-slate-400">pipeline_mode:</span>
+          <div id="mode-group" class="inline-flex rounded-lg bg-slate-900 p-0.5 border border-slate-800 text-xs">
+            <button data-mode="hybrid" class="mode-btn px-3 py-1 rounded-md font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">hybrid (default)</button>
+            <button data-mode="arch2" class="mode-btn px-3 py-1 rounded-md font-medium text-slate-400 hover:text-slate-200">arch2 (reflex)</button>
+            <button data-mode="arch3" class="mode-btn px-3 py-1 rounded-md font-medium text-slate-400 hover:text-slate-200">arch3 (full critic)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 1: Scenario -->
+      <div id="tab-scenario" class="tab-pane flex flex-wrap items-end gap-3">
+        <div class="flex-1 min-w-[260px]">
+          <label class="block text-xs text-slate-400 mb-1">Patrol Scenario</label>
+          <select id="scenario-select" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"></select>
+        </div>
+        <div class="w-56">
+          <label class="block text-xs text-slate-400 mb-1">Active Run History</label>
+          <select id="run-select" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"></select>
+        </div>
+        <button id="btn-run-stream" class="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium transition">
+          Run Live Patrol (SSE)
+        </button>
+        <button id="btn-compare-all" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition">
+          Compare All 3 Modes
+        </button>
+      </div>
+
+      <!-- Tab 2: Video -->
+      <div id="tab-video" class="tab-pane hidden flex flex-wrap items-end gap-3">
+        <div class="flex-1 min-w-[220px]">
+          <label class="block text-xs text-slate-400 mb-1">Upload MP4 / MOV / AVI</label>
+          <input id="video-file" type="file" accept="video/*" class="w-full text-xs text-slate-300 bg-slate-950 border border-slate-700 rounded-lg p-1.5" />
+        </div>
+        <div class="w-32">
+          <label class="block text-xs text-slate-400 mb-1">Zone</label>
+          <input id="video-zone" value="main_gate" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-sm" />
+        </div>
+        <div class="w-28">
+          <label class="block text-xs text-slate-400 mb-1">Start Clock</label>
+          <input id="video-clock" value="00:00" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-sm mono" />
+        </div>
+        <div class="w-28">
+          <label class="block text-xs text-slate-400 mb-1">Interval (s)</label>
+          <input id="video-interval" type="number" step="0.5" value="1.0" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-sm mono" />
+        </div>
+        <button id="btn-run-video" class="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium">Analyze Video</button>
+        <button id="btn-run-synthetic" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-sm font-medium">Generate &amp; Analyze Sample MP4</button>
+      </div>
+
+      <!-- Tab 3: Custom JSON -->
+      <div id="tab-custom" class="tab-pane hidden space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs text-slate-400">Custom Telemetry + Frame Stream JSON (edit to test dynamic or emergency scenarios)</span>
+          <button id="btn-run-custom" class="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-medium">Run Custom Stream</button>
+        </div>
+        <textarea id="custom-json" rows="5" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-3 text-xs mono text-slate-200">[
+  {"timestamp_sec": 0, "clock_time": "12:00", "zone": "garage", "altitude_m": 15, "motion_score": 0.21, "simulated_description": "Blue Ford F150 parked at garage."},
+  {"timestamp_sec": 6, "clock_time": "23:59", "zone": "perimeter", "altitude_m": 19, "motion_score": 0.06, "simulated_description": "Brief headlight flicker and shadow movement near fence."},
+  {"timestamp_sec": 12, "clock_time": "00:01", "zone": "main_gate", "altitude_m": 14, "motion_score": 0.16, "simulated_description": "Person loitering near main gate keypad."}
+]</textarea>
+      </div>
+
+      <div id="status-banner" class="hidden text-xs px-3 py-2 rounded-lg bg-cyan-950/60 border border-cyan-500/40 text-cyan-200"></div>
+    </section>
+
+    <!-- Summary + Entity Memory -->
+    <section class="card p-4 space-y-3">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="space-y-1 flex-1 min-w-[280px]">
+          <div class="text-xs uppercase tracking-wider text-cyan-400 font-semibold">One-Sentence AI Patrol Summary</div>
+          <p id="patrol-summary" class="text-sm text-slate-100 leading-relaxed">Loading patrol summary...</p>
+        </div>
+        <div class="text-right text-xs text-slate-400 mono">
+          <div id="run-meta-id">Run: -</div>
+          <div id="run-meta-mode">Mode: hybrid</div>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800/80">
+        <span class="text-xs text-slate-400">Cross-Video Entity Memory:</span>
+        <div id="entity-chips" class="flex flex-wrap gap-1.5"></div>
+      </div>
+    </section>
+
+    <!-- KPI Strip -->
+    <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div class="card p-3">
+        <div class="text-xs text-slate-400">Frames (Analyzed / Total)</div>
+        <div id="kpi-frames" class="text-lg font-semibold text-white mt-1 mono">-</div>
+      </div>
+      <div class="card p-3">
+        <div class="text-xs text-slate-400">Reflex Gated Out</div>
+        <div id="kpi-gated" class="text-lg font-semibold text-emerald-400 mt-1 mono">-</div>
+      </div>
+      <div class="card p-3">
+        <div class="text-xs text-slate-400">VLM / Critic Calls</div>
+        <div id="kpi-calls" class="text-lg font-semibold text-cyan-300 mt-1 mono">-</div>
+      </div>
+      <div class="card p-3">
+        <div class="text-xs text-slate-400">Confirmed Alerts</div>
+        <div id="kpi-alerts" class="text-lg font-semibold text-rose-400 mt-1 mono">-</div>
+      </div>
+      <div class="card p-3">
+        <div class="text-xs text-slate-400">Suppressed Noise</div>
+        <div id="kpi-suppressed" class="text-lg font-semibold text-amber-300 mt-1 mono">-</div>
+      </div>
+      <div class="card p-3">
+        <div class="text-xs text-slate-400">Tokens / Total Latency</div>
+        <div id="kpi-tokens" class="text-lg font-semibold text-slate-100 mt-1 mono">-</div>
+      </div>
+    </section>
+
+    <!-- Main 2-Column Ops Workspace -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <!-- Left: Alerts + Logs -->
+      <div class="space-y-5">
+        <div class="card p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-white">Security &amp; Safety Alerts + Recommendations</h2>
+            <span class="text-xs text-slate-400">Critic-verified in hybrid/arch3</span>
+          </div>
+          <div id="alerts-list" class="space-y-2.5 max-h-72 overflow-y-auto pr-1 text-sm"></div>
+        </div>
+
+        <div class="card p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-white">Telemetry &amp; Frame Event Logs</h2>
+            <span class="text-xs text-slate-400">Live SSE + Indexed</span>
+          </div>
+          <div id="logs-list" class="space-y-2 max-h-80 overflow-y-auto pr-1 text-xs"></div>
+        </div>
+      </div>
+
+      <!-- Right: Qdrant Search + Q&A Agent -->
+      <div class="space-y-5">
+        <div class="card p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-white">Qdrant Frame-by-Frame Hybrid Search</h2>
+            <span class="text-xs text-cyan-400">Vector + Payload Filter</span>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <input id="search-query" placeholder="Semantic query (e.g. delivery vehicle)" class="col-span-2 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100" />
+            <input id="search-object" placeholder="Object (truck, person)" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100" />
+            <select id="search-zone" class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-slate-100">
+              <option value="">All zones</option>
+              <option value="main_gate">main_gate</option>
+              <option value="garage">garage</option>
+              <option value="perimeter">perimeter</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-2">
+            <input id="search-start" type="number" placeholder="Start sec" class="w-24 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs mono" />
+            <input id="search-end" type="number" placeholder="End sec" class="w-24 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs mono" />
+            <button id="btn-search" class="px-3 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-medium">Search Index</button>
+            <button id="btn-search-trucks" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs">Show all truck events</button>
+          </div>
+          <div id="search-results" class="space-y-2 max-h-60 overflow-y-auto pr-1 text-xs"></div>
+        </div>
+
+        <div class="card p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-white">LangGraph Analyst Follow-Up Q&amp;A</h2>
+            <span class="text-xs text-emerald-400">Tool-Calling Agent</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5 text-xs">
+            <button class="qa-chip px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300">What objects were in the video?</button>
+            <button class="qa-chip px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300">Show all truck events</button>
+            <button class="qa-chip px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300">Were any midnight alerts confirmed or suppressed?</button>
+          </div>
+          <div class="flex gap-2">
+            <input id="qa-input" placeholder="Ask a follow-up question about this patrol..." class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100" />
+            <button id="btn-qa" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium">Ask</button>
+          </div>
+          <div id="qa-output" class="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs space-y-2 min-h-[96px]">
+            <span class="text-slate-500">Ask a question to invoke the LangGraph Analyst tools over Qdrant &amp; SQLite.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture Trade-Off Comparison Table -->
+    <section class="card p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold text-white">Architecture Trade-Off Metrics (`arch2` vs `arch3` vs `hybrid`)</h2>
+          <p class="text-xs text-slate-400">Empirically compares token cost, Reflex gating savings, Critic calls, and false-positive alert suppression.</p>
+        </div>
+        <button id="btn-refresh-cmp" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700">Refresh Comparison</button>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs text-left border-collapse">
+          <thead>
+            <tr class="border-b border-slate-800 text-slate-400">
+              <th class="py-2 pr-3">Scenario</th>
+              <th class="py-2 px-3">Mode</th>
+              <th class="py-2 px-3">Gated Out</th>
+              <th class="py-2 px-3">VLM Calls</th>
+              <th class="py-2 px-3">Critic Calls</th>
+              <th class="py-2 px-3">Confirmed Alerts</th>
+              <th class="py-2 px-3">Suppressed Noise</th>
+              <th class="py-2 px-3">Total Tokens</th>
+              <th class="py-2 pl-3">Latency (ms)</th>
+            </tr>
+          </thead>
+          <tbody id="comparison-body" class="divide-y divide-slate-800/70 mono"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
