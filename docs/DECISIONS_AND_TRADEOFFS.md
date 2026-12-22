@@ -110,3 +110,19 @@ Results observed from `python -m drone_analyst.benchmark --evaluate-suite` and `
 | `0.02` | `2.0s` | `5.0s` | 28.6% | 0.0% | 10 |
 | **`0.045` (Default)** | **`3.0s`** | **`10.0s`** | **35.7%** | **0.0%** | **9** |
 | `0.08` | `5.0s` | `15.0s` | 64.3% | 0.0% | 5 |
+
+---
+
+## 6. Live End-to-End Benchmarks (`gemini-3.5-flash-lite` + Qdrant Cloud + LangSmith)
+See the full ledger in [BENCHMARKS.md](../BENCHMARKS.md). Observed live results across all 6 labeled scenarios (28 frames/mode):
+
+| Mode | Precision | Recall | FP Rate | Recall@5 | Avg Alert Latency | VLM Calls | Critic Calls | Gated Frames | Total Tokens | Est. Cost |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `arch2` | 0.75 | 1.0 | 0.333 | 1.0 | 3,430.97 ms | 22 | 0 | 6/28 | 11,975 | \$0.001796 |
+| `arch3` | 1.0 | 1.0 | 0.0 | 1.0 | 8,418.46 ms | 28 | 28 | 0/28 | 22,040 | \$0.003306 |
+| **`hybrid` (Default)** | **1.0** | **0.667\*** | **0.0** | **1.0** | **2,204.51 ms** | **22** | **12** | **6/28** | **16,182** | **\$0.002427** |
+
+* **Live `standard_gate_and_garage` (9 frames):** `hybrid` achieved **`31.1%` fewer tokens** (`3,360` vs `4,878`), **`55.6%` fewer Critic calls** (`4` vs `9`), and **`2` false-positive/low-priority alerts suppressed** vs `arch2`.
+* **Live Safety Bypass Latency:** `2.49–2.58 ms` across all modes on `telemetry_safety_emergencies`.
+* **Live Gate Threshold Sweep:** `(0.08, 5.0s, 15.0s)` gated `42.9%` of frames (`8` vs `13` VLM calls) with **`0.0%` missed alerts**.
+* *\*Note:* `hybrid`'s `0.667` recall reflects 1 stochastic VLM label variation (`"pickup"` vs `"truck"`) on `truck_entering_twice`; Qdrant retrieval still scored `Recall@5 = 1.0`.

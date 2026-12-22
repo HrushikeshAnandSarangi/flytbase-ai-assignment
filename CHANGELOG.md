@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-23
+### Added
+- Created `BENCHMARKS.md` containing full live end-to-end (`gemini-3.5-flash-lite` + `models/gemini-embedding-001` + Qdrant Cloud + LangSmith) and offline deterministic accuracy, latency, cost, per-scenario, and gate threshold-sweep metrics.
+
+### Updated
+- Updated `docs/DECISIONS_AND_TRADEOFFS.md` (Section 6) and `README.md` with live E2E benchmark numbers and link to `BENCHMARKS.md`.
+
 ## [0.12.2] - 2026-12-23
 ### Fixed
 - Tuned Qdrant entity Re-ID similarity threshold (`0.72` -> `0.62`) in `src/drone_analyst/graphs/patrol_graph.py` based on live `gemini-embedding-001` cosine measurements (`~0.69`), ensuring cross-phrasing vehicle re-identification merges reliably.

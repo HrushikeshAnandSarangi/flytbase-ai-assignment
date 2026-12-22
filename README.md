@@ -46,6 +46,7 @@ Open `http://localhost:8000`. *(Runs cleanly even without API keys via determini
 ---
 
 ## Documentation
+- [End-to-End & Accuracy Benchmarks](BENCHMARKS.md)
 - [Feature Specification](docs/FEATURE_SPEC.md)
 - [System Architecture](docs/ARCHITECTURE.md)
 - [Decisions & Trade-Off Analysis](docs/DECISIONS_AND_TRADEOFFS.md)
