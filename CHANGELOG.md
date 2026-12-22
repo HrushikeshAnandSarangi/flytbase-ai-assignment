@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-23
+### Added
+- Wired `telemetry_safety_check` node into `src/drone_analyst/graphs/patrol_graph.py` so `TELEMETRY_SAFETY` alerts fire immediately (<50ms) and bypass both Reflex Gate and Critic across all modes (`hybrid`, `arch2`, `arch3`).
+- Implemented the `EntityVisitState` (`absent <-> present`, `ENTERED`/`EXITED`) state machine, Qdrant cross-visit Re-ID, and timestamp-based `dwell_sec` tracking in `PatrolRunner`.
+- Extended `src/drone_analyst/storage/sqlite_store.py` to persist `entity_visits_json`, `alert_source`, and `alert_latency_ms` with safe schema migration.
+
+## [0.10.0] - 2026-12-23
+### Added
+- Implemented `evaluate_telemetry_safety` in `src/drone_analyst/rules.py` covering `LOW_BATTERY`, `SIGNAL_LOSS`, `ALTITUDE_BREACH`, and `GEOFENCE_BREACH` (`TELEMETRY_SAFETY` alerts that bypass Critic & gate).
+- Upgraded `evaluate_reflex_gate` to a State-Aware Reflex Gate sampling active-entity zones at `tracked_zone_sample_sec` (`3.0s`) even when `motion_score ~ 0`.
+- Upgraded `evaluate_policy_rules` with timestamp-based dwell loitering (`dwell_sec >= loitering_dwell_threshold_sec`), repeat-entry vehicle triggers, and low-confidence shadow noise detection.
+- Added unit tests in `tests/test_rules_safety_and_gate.py`.
+
 ## [0.9.0] - 2026-12-23
 ### Updated
 - Updated `docs/ARCHITECTURE.md` with State-Aware Reflex Gate, Entity Visit State Machine (`absent <-> present`), Telemetry Safety Bypass (`TELEMETRY_SAFETY`), Evaluation & Gate Threshold Sweep design, and tightened scalability/reliability wording.

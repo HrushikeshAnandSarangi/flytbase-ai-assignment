@@ -46,37 +46,53 @@ def _mock_vision_extract(packet: FrameTelemetryPacket) -> VisionObservation:
     elif "car" in lower or "sedan" in lower or "suv" in lower:
         objects.append(DetectedObject(label="car", color=color, make_model="", confidence=0.90))
 
-    if any(w in lower for w in ("person", "individual", "man", "woman", "intruder", "loiter")):
-        objects.append(DetectedObject(label="person", color=color, make_model="", confidence=0.94))
+    if any(w in lower for w in ("person", "individual", "man", "woman", "intruder", "loiter", "figure")):
+        p_conf = 0.42 if any(w in lower for w in ("shadow", "resembling", "unclear", "faint")) else 0.94
+        objects.append(DetectedObject(label="person", color=color, make_model="", confidence=p_conf))
 
     if any(w in lower for w in ("cat", "dog", "animal", "wildlife", "bird")):
         objects.append(DetectedObject(label="animal", color=color, make_model="", confidence=0.82))
 
     risk_cues: list[str] = []
-    for cue in ("loiter", "climbing", "keypad", "headlights off", "idling", "flicker", "shadow", "glare", "wind", "cat"):
+    for cue in (
+        "loiter",
+        "climbing",
+        "keypad",
+        "headlights off",
+        "idling",
+        "flicker",
+        "shadow",
+        "glare",
+        "wind",
+        "cat",
+        "resembling",
+    ):
         if cue in lower:
             risk_cues.append(cue)
 
     activity = "routine scan"
     if "loiter" in lower or "keypad" in lower or "door handle" in lower:
         activity = "loitering near entrance"
+    elif "still" in lower or "stationary" in lower:
+        activity = "standing stationary"
     elif "entering" in lower or "pulling into" in lower:
         activity = "entering property"
     elif "idling" in lower:
         activity = "idling suspiciously"
-    elif "stopped" in lower:
+    elif "stopped" in lower or "drops parcel" in lower or "leaves" in lower:
         activity = "brief stop"
     elif "flicker" in lower or "glare" in lower or "shadow" in lower:
         activity = "transient lighting or foliage motion"
 
     caption = desc or f"Drone scan at {packet.zone} ({packet.clock_time})"
     est_tokens = max(90, len(caption.split()) * 8 + 60)
+    obs_conf = 0.42 if any(w in lower for w in ("shadow", "resembling", "unclear")) else (0.92 if objects else 0.78)
     return VisionObservation(
         objects=objects,
         activity=activity,
         caption=caption,
         risk_cues=risk_cues,
-        confidence=0.92 if objects else 0.78,
+        confidence=obs_conf,
         tokens_used=est_tokens,
     )
 

@@ -7,7 +7,14 @@ import sqlite3
 import threading
 from typing import Any
 
-from drone_analyst.schemas import AlertEvent, DetectedObject, FrameLogEntry, PatrolRunResult, RunMetrics
+from drone_analyst.schemas import (
+    AlertEvent,
+    DetectedObject,
+    EntityVisitState,
+    FrameLogEntry,
+    PatrolRunResult,
+    RunMetrics,
+)
 
 
 class SQLiteOpsStore:
@@ -33,6 +40,7 @@ class SQLiteOpsStore:
                     provider_used TEXT NOT NULL,
                     summary TEXT NOT NULL DEFAULT '',
                     entity_counts_json TEXT NOT NULL DEFAULT '{}',
+                    entity_visits_json TEXT NOT NULL DEFAULT '{}',
                     metrics_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
@@ -71,17 +79,29 @@ class SQLiteOpsStore:
                     clock_time TEXT NOT NULL,
                     zone TEXT NOT NULL,
                     severity TEXT NOT NULL,
+                    alert_source TEXT NOT NULL DEFAULT 'CONTEXTUAL_VISUAL',
                     rule_triggered TEXT NOT NULL,
                     message TEXT NOT NULL,
                     recommendation TEXT NOT NULL,
                     critic_status TEXT NOT NULL,
-                    critic_rationale TEXT NOT NULL DEFAULT ''
+                    critic_rationale TEXT NOT NULL DEFAULT '',
+                    alert_latency_ms REAL NOT NULL DEFAULT 0.0
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_alerts_run
                     ON alerts(run_id, frame_index);
                 """
             )
+            # Safe forward-migrations for existing DBs
+            for stmt in (
+                "ALTER TABLE patrol_runs ADD COLUMN entity_visits_json TEXT NOT NULL DEFAULT '{}'",
+                "ALTER TABLE alerts ADD COLUMN alert_source TEXT NOT NULL DEFAULT 'CONTEXTUAL_VISUAL'",
+                "ALTER TABLE alerts ADD COLUMN alert_latency_ms REAL NOT NULL DEFAULT 0.0",
+            ):
+                try:
+                    self._conn.execute(stmt)
+                except sqlite3.OperationalError:
+                    pass
 
     def save_run_result(self, result: PatrolRunResult) -> None:
         """Persist a full patrol run, its frame logs, and its alerts."""
@@ -91,8 +111,8 @@ class SQLiteOpsStore:
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO patrol_runs
-                (run_id, scenario_name, pipeline_mode, provider_used, summary, entity_counts_json, metrics_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (run_id, scenario_name, pipeline_mode, provider_used, summary, entity_counts_json, entity_visits_json, metrics_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     m.run_id,
@@ -101,6 +121,7 @@ class SQLiteOpsStore:
                     m.provider_used,
                     result.summary,
                     json.dumps(result.entity_counts),
+                    json.dumps({k: v.model_dump() for k, v in result.entity_visits.items()}),
                     m.model_dump_json(),
                     now_iso,
                 ),
@@ -148,9 +169,9 @@ class SQLiteOpsStore:
                     """
                     INSERT INTO alerts (
                         alert_id, run_id, frame_index, clock_time, zone,
-                        severity, rule_triggered, message, recommendation,
-                        critic_status, critic_rationale
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        severity, alert_source, rule_triggered, message, recommendation,
+                        critic_status, critic_rationale, alert_latency_ms
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         alert.alert_id,
@@ -159,11 +180,13 @@ class SQLiteOpsStore:
                         alert.clock_time,
                         alert.zone,
                         alert.severity,
+                        alert.alert_source,
                         alert.rule_triggered,
                         alert.message,
                         alert.recommendation,
                         alert.critic_status,
                         alert.critic_rationale,
+                        alert.alert_latency_ms,
                     ),
                 )
 
@@ -247,20 +270,24 @@ class SQLiteOpsStore:
                 clock_time=ar["clock_time"],
                 zone=ar["zone"],
                 severity=ar["severity"],
+                alert_source=ar["alert_source"] if "alert_source" in ar.keys() else "CONTEXTUAL_VISUAL",
                 rule_triggered=ar["rule_triggered"],
                 message=ar["message"],
                 recommendation=ar["recommendation"],
                 critic_status=ar["critic_status"],
                 critic_rationale=ar["critic_rationale"],
+                alert_latency_ms=ar["alert_latency_ms"] if "alert_latency_ms" in ar.keys() else 0.0,
             )
             for ar in alert_rows
         ]
+        visits_raw = json.loads(run_row["entity_visits_json"]) if "entity_visits_json" in run_row.keys() else {}
         return PatrolRunResult(
             metrics=metrics,
             logs=logs,
             alerts=alerts,
             summary=run_row["summary"],
             entity_counts=json.loads(run_row["entity_counts_json"]),
+            entity_visits={k: EntityVisitState(**v) for k, v in visits_raw.items()},
         )
 
     def query_frames_sql(

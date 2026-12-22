@@ -9,10 +9,15 @@ from langsmith import traceable
 
 from drone_analyst.config import PipelineMode, Settings
 from drone_analyst.llm import AnalystLLMService
-from drone_analyst.rules import evaluate_policy_rules, evaluate_reflex_gate
+from drone_analyst.rules import (
+    evaluate_policy_rules,
+    evaluate_reflex_gate,
+    evaluate_telemetry_safety,
+)
 from drone_analyst.schemas import (
     AlertEvent,
     DetectedObject,
+    EntityVisitState,
     FrameLogEntry,
     FrameTelemetryPacket,
     PatrolRunResult,
@@ -32,15 +37,20 @@ class PatrolState(TypedDict):
     packets: list[dict[str, Any]]
     cursor: int
     current_packet: dict[str, Any] | None
+    safety_fired_current: bool
     gated_out: bool
     gate_reason: str
     current_observation: dict[str, Any] | None
     current_entities: list[str]
+    entered_entities: list[str]
+    exited_entities: list[str]
     repeat_notes: list[str]
+    current_person_dwell_sec: float
     candidate_alert: dict[str, Any] | None
     critic_verdict: dict[str, Any] | None
     last_analyzed_sec: float | None
     entity_counts: dict[str, int]
+    entity_visits: dict[str, dict[str, Any]]
     zone_person_streaks: dict[str, int]
     logs: list[dict[str, Any]]
     alerts: list[dict[str, Any]]
@@ -86,6 +96,7 @@ class PatrolRunner:
         builder = StateGraph(PatrolState)
 
         builder.add_node("load_next_packet", self._node_load_next_packet)
+        builder.add_node("telemetry_safety_check", self._node_telemetry_safety_check)
         builder.add_node("reflex_gate", self._node_reflex_gate)
         builder.add_node("record_gated", self._node_record_gated)
         builder.add_node("vision_analyze", self._node_vision_analyze)
@@ -100,8 +111,9 @@ class PatrolRunner:
         builder.add_conditional_edges(
             "load_next_packet",
             self._route_has_packet,
-            {"process": "reflex_gate", "done": "summarize_patrol"},
+            {"process": "telemetry_safety_check", "done": "summarize_patrol"},
         )
+        builder.add_edge("telemetry_safety_check", "reflex_gate")
         builder.add_conditional_edges(
             "reflex_gate",
             self._route_after_reflex,
@@ -128,11 +140,15 @@ class PatrolRunner:
             return {"current_packet": None}
         return {
             "current_packet": packets[cursor],
+            "safety_fired_current": False,
             "gated_out": False,
             "gate_reason": "",
             "current_observation": None,
             "current_entities": [],
+            "entered_entities": [],
+            "exited_entities": [],
             "repeat_notes": [],
+            "current_person_dwell_sec": 0.0,
             "candidate_alert": None,
             "critic_verdict": None,
             "frame_started_perf": time.perf_counter(),
@@ -141,17 +157,59 @@ class PatrolRunner:
     def _route_has_packet(self, state: PatrolState) -> str:
         return "done" if state["current_packet"] is None else "process"
 
+    def _node_telemetry_safety_check(self, state: PatrolState) -> dict[str, Any]:
+        """Deterministic safety check that bypasses both Reflex Gate and Critic."""
+        pkt = FrameTelemetryPacket(**state["current_packet"])
+        safety_dicts = evaluate_telemetry_safety(pkt, self.settings)
+        if not safety_dicts:
+            return {"safety_fired_current": False}
+
+        alerts = list(state["alerts"])
+        latency_ms = round((time.perf_counter() - state["frame_started_perf"]) * 1000.0, 2)
+        for sd in safety_dicts:
+            alert = AlertEvent(
+                alert_id=str(uuid.uuid4())[:8],
+                run_id=state["run_id"],
+                frame_index=pkt.frame_index,
+                clock_time=pkt.clock_time,
+                zone=pkt.zone,
+                severity=sd["severity"],
+                alert_source="TELEMETRY_SAFETY",
+                rule_triggered=sd["rule_triggered"],
+                message=sd["message"],
+                recommendation=sd["recommendation"],
+                critic_status="SKIPPED",
+                critic_rationale="Deterministic telemetry safety bypass (Critic skipped).",
+                alert_latency_ms=latency_ms,
+            )
+            dumped = alert.model_dump()
+            alerts.append(dumped)
+            self._emit("alert_raised", dumped)
+
+        n = len(safety_dicts)
+        return {
+            "safety_fired_current": True,
+            "alerts": alerts,
+            "alerts_candidate": state["alerts_candidate"] + n,
+            "alerts_confirmed": state["alerts_confirmed"] + n,
+        }
+
     def _node_reflex_gate(self, state: PatrolState) -> dict[str, Any]:
         pkt = FrameTelemetryPacket(**state["current_packet"])
         mode = state["pipeline_mode"]
         if mode == "arch3":
-            # Arch 3 bypasses Fast Reflex Gate and runs Perception + Critic on every frame
             return {"gated_out": False, "gate_reason": "arch3_full_pipeline"}
 
+        zone_has_active_entity = any(
+            v["status"] == "present" and v["last_zone"] == pkt.zone
+            for v in state["entity_visits"].values()
+        )
         should_analyze, reason = evaluate_reflex_gate(
             pkt,
             last_analyzed_sec=state["last_analyzed_sec"],
+            zone_has_active_entity=zone_has_active_entity,
             heartbeat_sec=self.settings.frame_heartbeat_sec,
+            tracked_zone_sample_sec=self.settings.tracked_zone_sample_sec,
             motion_threshold=self.settings.motion_delta_threshold,
         )
         return {"gated_out": not should_analyze, "gate_reason": reason}
@@ -177,7 +235,7 @@ class PatrolRunner:
             activity="gated_static",
             objects=[],
             entities=[],
-            severity="INFO",
+            severity="CRITICAL" if state["safety_fired_current"] else "INFO",
             log_line=f"[GATED] No significant motion at {pkt.zone}, {pkt.clock_time} ({state['gate_reason']}).",
             latency_ms=latency_ms,
             tokens_used=0,
@@ -202,15 +260,33 @@ class PatrolRunner:
         }
 
     def _node_temporal_reid(self, state: PatrolState) -> dict[str, Any]:
+        """Update Entity Visit State Machine (absent <-> present), Qdrant Re-ID, and timestamp dwell."""
         pkt = FrameTelemetryPacket(**state["current_packet"])
         obs = VisionObservation(**state["current_observation"])
 
+        entity_visits = {k: dict(v) for k, v in state["entity_visits"].items()}
         entity_counts = dict(state["entity_counts"])
         zone_streaks = dict(state["zone_person_streaks"])
-        current_entities: list[str] = []
-        repeat_notes: list[str] = []
-        has_person = False
 
+        current_entities: list[str] = []
+        entered_entities: list[str] = []
+        exited_entities: list[str] = []
+        repeat_notes: list[str] = []
+
+        resolved_keys_this_frame: set[str] = set()
+        has_person = False
+        max_person_dwell = 0.0
+
+        # 1. Expire entities unseen beyond visit_absence_gap_sec -> present -> absent (EXITED)
+        for ekey, vdata in entity_visits.items():
+            if vdata["status"] == "present":
+                gap = pkt.timestamp_sec - float(vdata["last_seen_sec"])
+                if gap >= self.settings.visit_absence_gap_sec:
+                    vdata["status"] = "absent"
+                    vdata["events"] = [*vdata["events"], "EXITED"]
+                    exited_entities.append(ekey)
+
+        # 2. Match detected objects against active/prior visits & Qdrant Re-ID
         for obj in obs.objects:
             canonical = obj.canonical_name()
             current_entities.append(canonical)
@@ -218,9 +294,7 @@ class PatrolRunner:
             if obj.label.lower() == "person":
                 has_person = True
 
-            # Check Qdrant semantic Re-ID if exact key isn't already incremented
-            prior_count = entity_counts.get(key, 0)
-            if prior_count == 0 and obj.label.lower() in ("truck", "van", "car"):
+            if key not in entity_visits and obj.label.lower() in ("truck", "van", "car"):
                 matches = self.qdrant.find_similar_entities(
                     entity_text=canonical,
                     run_id=state["run_id"],
@@ -229,17 +303,61 @@ class PatrolRunner:
                     limit=3,
                 )
                 if matches:
-                    # Merge into the earliest matching canonical entity key
                     prior_entities = matches[0].get("entities") or []
                     if prior_entities:
-                        matched_key = prior_entities[0].lower()
-                        prior_count = entity_counts.get(matched_key, len(matches))
-                        key = matched_key
+                        candidate_key = prior_entities[0].lower()
+                        if candidate_key in entity_visits:
+                            key = candidate_key
 
-            new_count = prior_count + 1
-            entity_counts[key] = new_count
-            if new_count >= 2:
-                repeat_notes.append(f"{canonical} seen {new_count} times today")
+            resolved_keys_this_frame.add(key)
+            existing = entity_visits.get(key)
+
+            if existing is None:
+                entity_visits[key] = EntityVisitState(
+                    entity_key=key,
+                    status="present",
+                    visit_count=1,
+                    first_seen_sec=pkt.timestamp_sec,
+                    last_seen_sec=pkt.timestamp_sec,
+                    last_zone=pkt.zone,
+                    events=["ENTERED"],
+                ).model_dump()
+                entered_entities.append(key)
+            elif existing["status"] == "absent" or (existing["last_zone"] != pkt.zone and obj.label.lower() != "person"):
+                # Re-entry (absent -> present) OR vehicle moved to a new checkpoint zone
+                if existing["status"] == "present":
+                    existing["events"] = [*existing["events"], "EXITED"]
+                existing["status"] = "present"
+                existing["visit_count"] = int(existing["visit_count"]) + 1
+                existing["first_seen_sec"] = pkt.timestamp_sec
+                existing["last_seen_sec"] = pkt.timestamp_sec
+                existing["last_zone"] = pkt.zone
+                existing["events"] = [*existing["events"], "ENTERED"]
+                entered_entities.append(key)
+            else:
+                # Continuous presence within same visit
+                existing["last_seen_sec"] = pkt.timestamp_sec
+                existing["last_zone"] = pkt.zone
+
+            visit_obj = entity_visits[key]
+            entity_counts[key] = int(visit_obj["visit_count"])
+            if visit_obj["visit_count"] >= 2 and key in entered_entities:
+                repeat_notes.append(f"{canonical} entered {visit_obj['visit_count']} times today")
+            if obj.label.lower() == "person":
+                dwell = pkt.timestamp_sec - float(visit_obj["first_seen_sec"])
+                if dwell > max_person_dwell:
+                    max_person_dwell = dwell
+
+        # 3. If scanning the same zone and an entity previously present there is no longer visible, mark EXITED
+        for ekey, vdata in entity_visits.items():
+            if (
+                vdata["status"] == "present"
+                and vdata["last_zone"] == pkt.zone
+                and ekey not in resolved_keys_this_frame
+            ):
+                vdata["status"] = "absent"
+                vdata["events"] = [*vdata["events"], "EXITED"]
+                exited_entities.append(ekey)
 
         if has_person:
             zone_streaks[pkt.zone] = zone_streaks.get(pkt.zone, 0) + 1
@@ -247,10 +365,14 @@ class PatrolRunner:
             zone_streaks[pkt.zone] = 0
 
         return {
+            "entity_visits": entity_visits,
             "entity_counts": entity_counts,
             "zone_person_streaks": zone_streaks,
             "current_entities": current_entities,
+            "entered_entities": entered_entities,
+            "exited_entities": exited_entities,
             "repeat_notes": repeat_notes,
+            "current_person_dwell_sec": round(max_person_dwell, 2),
         }
 
     def _node_policy_evaluate(self, state: PatrolState) -> dict[str, Any]:
@@ -263,6 +385,9 @@ class PatrolRunner:
             obs,
             repeat_counts=state["entity_counts"],
             zone_person_streak=streak,
+            dwell_sec=state["current_person_dwell_sec"],
+            loitering_dwell_threshold_sec=self.settings.loitering_dwell_threshold_sec,
+            entered_repeat_entities=state["entered_entities"],
         )
         return {
             "candidate_alert": candidate,
@@ -302,12 +427,12 @@ class PatrolRunner:
         alerts = list(state["alerts"])
         alerts_confirmed = state["alerts_confirmed"]
         alerts_suppressed = state["alerts_suppressed"]
-        frame_severity = "INFO"
+        frame_severity = "CRITICAL" if state["safety_fired_current"] else "INFO"
         critic_status = "SKIPPED"
+        frame_elapsed_ms = round((time.perf_counter() - state["frame_started_perf"]) * 1000.0, 2)
 
         if candidate is not None:
             if verdict is None:
-                # Arch 2: no Critic verification
                 critic_status = "SKIPPED"
                 frame_severity = candidate["severity"]
                 alerts_confirmed += 1
@@ -318,11 +443,13 @@ class PatrolRunner:
                     clock_time=pkt.clock_time,
                     zone=pkt.zone,
                     severity=candidate["severity"],
+                    alert_source="CONTEXTUAL_VISUAL",
                     rule_triggered=candidate["rule_triggered"],
                     message=candidate["message"],
                     recommendation=candidate["recommendation"],
                     critic_status="SKIPPED",
                     critic_rationale="Arch 2 fast path (no Critic).",
+                    alert_latency_ms=frame_elapsed_ms,
                 )
                 alerts.append(alert.model_dump())
                 self._emit("alert_raised", alert.model_dump())
@@ -337,17 +464,20 @@ class PatrolRunner:
                     clock_time=pkt.clock_time,
                     zone=pkt.zone,
                     severity=verdict["adjusted_severity"],
+                    alert_source="CONTEXTUAL_VISUAL",
                     rule_triggered=candidate["rule_triggered"],
                     message=candidate["message"],
                     recommendation=candidate["recommendation"],
                     critic_status="CONFIRMED",
                     critic_rationale=verdict["rationale"],
+                    alert_latency_ms=frame_elapsed_ms,
                 )
                 alerts.append(alert.model_dump())
                 self._emit("alert_raised", alert.model_dump())
             else:
                 critic_status = "SUPPRESSED"
-                frame_severity = "INFO"
+                if not state["safety_fired_current"]:
+                    frame_severity = "INFO"
                 alerts_suppressed += 1
                 alert = AlertEvent(
                     alert_id=str(uuid.uuid4())[:8],
@@ -356,28 +486,31 @@ class PatrolRunner:
                     clock_time=pkt.clock_time,
                     zone=pkt.zone,
                     severity="INFO",
+                    alert_source="CONTEXTUAL_VISUAL",
                     rule_triggered=candidate["rule_triggered"],
                     message=candidate["message"],
                     recommendation=candidate["recommendation"],
                     critic_status="SUPPRESSED",
                     critic_rationale=verdict["rationale"],
+                    alert_latency_ms=frame_elapsed_ms,
                 )
                 alerts.append(alert.model_dump())
                 self._emit("alert_suppressed", alert.model_dump())
         elif verdict is not None:
-            # Arch 3 ran Critic on a routine frame
             critic_status = "CONFIRMED" if verdict["confirmed"] else "SUPPRESSED"
 
         zone_pretty = pkt.zone.replace("_", " ")
         if state["current_entities"]:
             primary = ", ".join(state["current_entities"])
-            log_line = f"{primary.capitalize()} spotted at {zone_pretty}, {pkt.clock_time}."
+            verb = "entered" if any(k in state["entered_entities"] for k in state["entity_visits"]) else "spotted at"
+            log_line = f"{primary.capitalize()} {verb} {zone_pretty}, {pkt.clock_time}."
         else:
             log_line = f"{obs.caption} ({zone_pretty}, {pkt.clock_time})."
         if state["repeat_notes"]:
             log_line += f" [{'; '.join(state['repeat_notes'])}]"
+        if state["exited_entities"]:
+            log_line += f" [Exited: {', '.join(state['exited_entities'])}]"
 
-        latency_ms = round((time.perf_counter() - state["frame_started_perf"]) * 1000.0, 2)
         tokens_this_frame = obs.tokens_used + (verdict["tokens_used"] if verdict else 0)
 
         entry = FrameLogEntry(
@@ -398,7 +531,7 @@ class PatrolRunner:
             repeat_visit_notes=state["repeat_notes"],
             severity=frame_severity,
             log_line=log_line,
-            latency_ms=latency_ms,
+            latency_ms=frame_elapsed_ms,
             tokens_used=tokens_this_frame,
             critic_status=critic_status,
         )
@@ -444,15 +577,20 @@ class PatrolRunner:
             "packets": [p.model_dump() for p in packets],
             "cursor": 0,
             "current_packet": None,
+            "safety_fired_current": False,
             "gated_out": False,
             "gate_reason": "",
             "current_observation": None,
             "current_entities": [],
+            "entered_entities": [],
+            "exited_entities": [],
             "repeat_notes": [],
+            "current_person_dwell_sec": 0.0,
             "candidate_alert": None,
             "critic_verdict": None,
             "last_analyzed_sec": None,
             "entity_counts": {},
+            "entity_visits": {},
             "zone_person_streaks": {},
             "logs": [],
             "alerts": [],
@@ -468,7 +606,7 @@ class PatrolRunner:
             "summary": "",
         }
 
-        recursion_limit = max(200, len(packets) * 14 + 20)
+        recursion_limit = max(200, len(packets) * 16 + 25)
         final_state = self.graph.invoke(
             init_state,
             config={
@@ -483,6 +621,17 @@ class PatrolRunner:
         frames_analyzed = total_frames - final_state["frames_gated_out"]
         avg_lat = round(total_ms / max(total_frames, 1), 2)
         est_cost = round((final_state["total_tokens"] / 1_000_000.0) * 0.15, 6)
+
+        confirmed_latencies = [
+            a.get("alert_latency_ms", 0.0)
+            for a in final_state["alerts"]
+            if a.get("critic_status") != "SUPPRESSED"
+        ]
+        mean_alert_lat = (
+            round(sum(confirmed_latencies) / len(confirmed_latencies), 2)
+            if confirmed_latencies
+            else None
+        )
 
         metrics = RunMetrics(
             run_id=run_id,
@@ -501,6 +650,7 @@ class PatrolRunner:
             alerts_candidate=final_state["alerts_candidate"],
             alerts_confirmed=final_state["alerts_confirmed"],
             alerts_suppressed_by_critic=final_state["alerts_suppressed"],
+            alert_latency_ms=mean_alert_lat,
             summary=final_state["summary"],
             langsmith_project=self.settings.langsmith_project if self.settings.langsmith_api_key else "",
         )
@@ -511,6 +661,7 @@ class PatrolRunner:
             alerts=[AlertEvent(**a) for a in final_state["alerts"]],
             summary=final_state["summary"],
             entity_counts=final_state["entity_counts"],
+            entity_visits={k: EntityVisitState(**v) for k, v in final_state["entity_visits"].items()},
         )
         self.sqlite_store.save_run_result(result)
         self._emit("patrol_complete", metrics.model_dump())

@@ -8,7 +8,7 @@ from drone_analyst.config import Settings
 from drone_analyst.embeddings import EmbeddingService
 from drone_analyst.graphs.patrol_graph import PatrolRunner
 from drone_analyst.llm import AnalystLLMService
-from drone_analyst.rules import evaluate_reflex_gate, is_curfew_hour, parse_hour
+from drone_analyst.rules import evaluate_reflex_gate, evaluate_telemetry_safety, is_curfew_hour, parse_hour
 from drone_analyst.schemas import FrameTelemetryPacket
 from drone_analyst.storage.qdrant_store import QdrantFrameIndex
 from drone_analyst.storage.sqlite_store import SQLiteOpsStore
@@ -83,7 +83,7 @@ def test_rules_curfew_and_reflex_gate_edge_cases():
     assert is_curfew_hour("05:00") is True
     assert is_curfew_hour("12:00") is False
 
-    # Low altitude anomaly overrides static description
+    # Low altitude anomaly caught immediately by deterministic telemetry safety check
     anomaly_pkt = FrameTelemetryPacket(
         run_id="r",
         frame_index=1,
@@ -94,9 +94,8 @@ def test_rules_curfew_and_reflex_gate_edge_cases():
         motion_score=0.001,
         simulated_description="Static empty perimeter fence.",
     )
-    should_analyze, reason = evaluate_reflex_gate(anomaly_pkt, last_analyzed_sec=0.0)
-    assert should_analyze is True
-    assert reason == "telemetry_anomaly"
+    safety_alerts = evaluate_telemetry_safety(anomaly_pkt, Settings(_env_file=None))
+    assert any(a["rule_triggered"] == "ALTITUDE_BREACH" for a in safety_alerts)
 
     # Heartbeat triggers after >= 10s even on low motion
     hb_pkt = FrameTelemetryPacket(

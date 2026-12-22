@@ -30,12 +30,13 @@ def test_hybrid_mode_logs_truck_repeat_and_midnight_alert(tmp_path):
 
     res = runner.run(packets, scenario_name="standard_gate_and_garage", pipeline_mode="hybrid")
 
-    # Static frames gated out
-    assert res.metrics.frames_gated_out >= 3
+    # Static perimeter frames gated out (exit check on garage driveway runs intentionally)
+    assert res.metrics.frames_gated_out >= 2
     assert res.metrics.vlm_calls < res.metrics.total_frames
 
-    # Repeat Ford F150 tracked across frames
+    # Repeat Ford F150 tracked via EntityVisitState (ENTERED -> EXITED -> ENTERED)
     assert res.entity_counts.get("blue ford f150 truck") == 2
+    assert res.entity_visits["blue ford f150 truck"].events[:3] == ["ENTERED", "EXITED", "ENTERED"]
     assert any("Ford F150" in log.log_line for log in res.logs)
 
     # Noise frame at 23:55 suppressed by Critic; midnight loitering confirmed
@@ -85,7 +86,8 @@ def test_midnight_intrusion_stress_raises_at_00_01_and_telemetry_anomaly(tmp_pat
     packets = build_packets_from_scenario("midnight_intrusion_stress", run_id="run-stress")
     res = runner.run(packets, scenario_name="midnight_intrusion_stress", pipeline_mode="hybrid")
 
-    messages = [a.message for a in res.alerts if a.critic_status == "CONFIRMED"]
-    assert any("00:01" in m and "main gate" in m.lower() for m in messages)
-    assert any("altitude anomaly" in m.lower() for m in messages)
+    visual_confirmed = [a.message for a in res.alerts if a.critic_status == "CONFIRMED"]
+    safety_bypassed = [a for a in res.alerts if a.alert_source == "TELEMETRY_SAFETY"]
+    assert any("00:01" in m and "main gate" in m.lower() for m in visual_confirmed)
+    assert any("altitude anomaly" in a.message.lower() and a.critic_status == "SKIPPED" for a in safety_bypassed)
     sqlite_store.close()
