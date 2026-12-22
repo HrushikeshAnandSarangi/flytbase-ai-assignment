@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-23
+### Added
+- Created standalone engineering report `REPORT.md` following all FlytBase assignment requirements, using full architecture names, metric-wise live and offline trade-offs, testing results, AI-tooling process, and scalability roadmap.
+
 ## [0.13.0] - 2026-12-23
 ### Added
 - Created `BENCHMARKS.md` containing full live end-to-end (`gemini-3.5-flash-lite` + `models/gemini-embedding-001` + Qdrant Cloud + LangSmith) and offline deterministic accuracy, latency, cost, per-scenario, and gate threshold-sweep metrics.
