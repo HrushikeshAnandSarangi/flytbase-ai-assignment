@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+### Updated
+- Updated `docs/ARCHITECTURE.md` with State-Aware Reflex Gate, Entity Visit State Machine (`absent <-> present`), Telemetry Safety Bypass (`TELEMETRY_SAFETY`), Evaluation & Gate Threshold Sweep design, and tightened scalability/reliability wording.
+- Extended `src/drone_analyst/config.py` and `.env.example` with `tracked_zone_sample_sec`, `visit_absence_gap_sec`, `loitering_dwell_threshold_sec`, and telemetry safety thresholds (`low_battery_pct`, `min_signal_pct`, `min_altitude_m`, `max_altitude_m`, `max_geofence_radius_m`).
+- Extended `src/drone_analyst/schemas.py` with `EntityVisitState`, `AlertSource`, telemetry safety fields on `FrameTelemetryPacket`, `alert_latency_ms`, and ground-truth evaluation fields on `RunMetrics`.
+
 ## [0.8.0] - 2026-12-23
 ### Added
 - Added `render.yaml` Blueprint and `Dockerfile` configured for Render Free Tier (512 MB RAM) with `/health` check and environment variable specs.

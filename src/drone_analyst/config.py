@@ -41,7 +41,19 @@ class Settings(BaseSettings):
     pipeline_mode: PipelineMode = Field(default="hybrid")
     sqlite_db_path: str = Field(default="data/drone_ops.db")
     frame_heartbeat_sec: float = Field(default=10.0)
+    tracked_zone_sample_sec: float = Field(default=3.0)
     motion_delta_threshold: float = Field(default=0.045)
+    visit_absence_gap_sec: float = Field(default=15.0)
+    loitering_dwell_threshold_sec: float = Field(default=10.0)
+
+    # Telemetry safety thresholds (bypass Critic & Reflex Gate)
+    low_battery_pct: float = Field(default=20.0)
+    min_signal_pct: float = Field(default=25.0)
+    min_altitude_m: float = Field(default=2.0)
+    max_altitude_m: float = Field(default=120.0)
+    max_geofence_radius_m: float = Field(default=250.0)
+    home_latitude: float = Field(default=37.4220)
+    home_longitude: float = Field(default=-122.0841)
     port: int = Field(default=8000)
 
     def resolve_provider(self, override: str | None = None) -> Literal["gemini", "openai", "mock"]:

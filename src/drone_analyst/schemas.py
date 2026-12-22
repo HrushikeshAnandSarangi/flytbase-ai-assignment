@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 PipelineMode = Literal["hybrid", "arch2", "arch3"]
 AlertSeverity = Literal["INFO", "WATCH", "CRITICAL"]
+AlertSource = Literal["TELEMETRY_SAFETY", "CONTEXTUAL_VISUAL"]
 CriticStatus = Literal["SKIPPED", "CONFIRMED", "SUPPRESSED"]
 
 
@@ -36,6 +37,10 @@ class FrameTelemetryPacket(BaseModel):
     longitude: float = Field(default=-122.0841)
     altitude_m: float = Field(default=18.0)
     drone_status: str = Field(default="PATROL")
+    battery_pct: float = Field(default=95.0, ge=0.0, le=100.0)
+    signal_strength_pct: float = Field(default=98.0, ge=0.0, le=100.0)
+    link_lost: bool = Field(default=False)
+    expected_zone: str | None = Field(default=None)
     image_b64: str | None = Field(default=None, description="Optional base64-encoded JPEG frame")
     simulated_description: str | None = Field(
         default=None, description="Optional simulated frame text description"
@@ -43,6 +48,18 @@ class FrameTelemetryPacket(BaseModel):
     motion_score: float | None = Field(
         default=None, description="Normalized visual delta against previous frame (0..1)"
     )
+
+
+class EntityVisitState(BaseModel):
+    """Per-entity presence and visit-entry state across a patrol session."""
+
+    entity_key: str
+    status: Literal["present", "absent"] = "present"
+    visit_count: int = Field(default=1, ge=0)
+    first_seen_sec: float
+    last_seen_sec: float
+    last_zone: str
+    events: list[Literal["ENTERED", "EXITED"]] = Field(default_factory=list)
 
 
 class VisionObservation(BaseModel):
@@ -74,11 +91,13 @@ class AlertEvent(BaseModel):
     clock_time: str
     zone: str
     severity: AlertSeverity
+    alert_source: AlertSource = "CONTEXTUAL_VISUAL"
     rule_triggered: str
     message: str
     recommendation: str
     critic_status: CriticStatus = "SKIPPED"
     critic_rationale: str = ""
+    alert_latency_ms: float = 0.0
 
 
 class FrameLogEntry(BaseModel):
@@ -125,6 +144,11 @@ class RunMetrics(BaseModel):
     alerts_candidate: int = 0
     alerts_confirmed: int = 0
     alerts_suppressed_by_critic: int = 0
+    precision: float | None = None
+    recall: float | None = None
+    false_positive_rate: float | None = None
+    alert_latency_ms: float | None = None
+    recall_at_k: float | None = None
     summary: str = ""
     langsmith_project: str = ""
 
@@ -137,6 +161,7 @@ class PatrolRunResult(BaseModel):
     alerts: list[AlertEvent] = Field(default_factory=list)
     summary: str = ""
     entity_counts: dict[str, int] = Field(default_factory=dict)
+    entity_visits: dict[str, EntityVisitState] = Field(default_factory=dict)
 
 
 class SearchFramesRequest(BaseModel):
