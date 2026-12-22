@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: flytbase-drone-analyst
+    runtime: python
+    plan: free
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt && pip install --no-deps -e .
+    startCommand: uvicorn drone_analyst.app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.4"
+      - key: PIPELINE_MODE
+        value: hybrid
+      - key: LLM_PROVIDER
+        value: auto
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: LANGSMITH_TRACING
+        value: "true"
+      - key: LANGSMITH_API_KEY
+        sync: false
+      - key: LANGSMITH_PROJECT
+        value: flytbase-drone-analyst

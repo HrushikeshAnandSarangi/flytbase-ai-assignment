@@ -68,13 +68,27 @@ This document records the **architecture-wise**, **technology-wise**, and **phas
 
 ---
 
-## 4. Target Benchmark Comparison Matrix (Populated in Phase 5)
-Running the exact same patrol benchmark suite under each `pipeline_mode` populates this comparison in both the UI and the final report:
+## 4. Observed Benchmark Comparison Matrix (Offline Deterministic Run)
+Results observed by running `python -m drone_analyst.benchmark --compare-all` across both benchmark scenarios:
 
-| Metric | `arch2` (Reflex Only) | `arch3` (Full Critic) | `hybrid` (Default) |
-| :--- | :---: | :---: | :---: |
-| **Frames Gated Out (%)** | High | 0% (Bypassed) | High |
-| **VLM Calls** | Low | High (Every Frame) | Low |
-| **Critic Calls** | 0 | High (Every Frame) | Low (Alerts Only) |
-| **Total Tokens / Latency** | Lowest | Highest | Near `arch2` |
-| **False-Positive Alert Rate** | Higher | Lowest | Lowest (matches `arch3`) |
+### Scenario A: `standard_gate_and_garage` (9 frames: static frames, repeat Ford F150, 1 night shadow blip, midnight loitering)
+
+| Mode | Gated Out | VLM Calls | Critic Calls | Confirmed Alerts | Suppressed Noise | Total Tokens | Latency (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `arch2` | 3/9 | 6 | 0 | 4 *(incl. 1 FP)* | 0 | 861 | 80.54 |
+| `arch3` | 0/9 | 9 | 9 | 3 | 1 | 2370 | 82.13 |
+| **`hybrid` (Default)** | **3/9** | **6** | **4** | **3** | **1** | **1456** | **61.43** |
+
+* **`hybrid` vs `arch3`:** `38.6%` fewer tokens and `55.6%` fewer Critic calls while preserving identical alert precision.
+* **`hybrid` vs `arch2`:** Suppressed `1` false-positive alert while gating `3` static frames.
+
+### Scenario B: `false_positive_noise_test` (5 frames: static perimeter, stray cat/shadow, headlight glare, midnight breach)
+
+| Mode | Gated Out | VLM Calls | Critic Calls | Confirmed Alerts | Suppressed Noise | Total Tokens | Latency (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `arch2` | 1/5 | 4 | 0 | 4 *(incl. 2 FPs)* | 0 | 597 | 79.57 |
+| `arch3` | 0/5 | 5 | 5 | 2 | 2 | 1389 | 104.11 |
+| **`hybrid` (Default)** | **1/5** | **4** | **4** | **2** | **2** | **1187** | **156.63** |
+
+* **`hybrid` vs `arch3`:** `14.5%` fewer tokens and `20.0%` fewer Critic calls.
+* **`hybrid` vs `arch2`:** Suppressed `2` false-positive alerts (`wind/cat` and `headlight glare`) while keeping all genuine midnight alerts.

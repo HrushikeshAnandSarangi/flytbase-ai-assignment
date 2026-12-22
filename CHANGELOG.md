@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+### Added
+- Added `render.yaml` Blueprint and `Dockerfile` configured for Render Free Tier (512 MB RAM) with `/health` check and environment variable specs.
+- Added `docs/REPORT_OUTLINE_AND_VIDEO_SCRIPT.md` to guide final report authoring and the 5–8 minute voiced walkthrough.
+
+### Updated
+- Updated `README.md` with complete local quickstart, `pytest` / CLI benchmark commands, and Render deployment instructions.
+- Updated `docs/DECISIONS_AND_TRADEOFFS.md` Section 4 with observed 3-mode benchmark results (`arch2` vs `arch3` vs `hybrid`).
+
 ## [0.7.0] - 2026-12-23
 ### Added
 - Implemented `src/drone_analyst/benchmark.py` with `run_three_mode_benchmark`, Markdown trade-off formatter, and CLI flags (`--mode hybrid|arch2|arch3`, `--compare-all`).
