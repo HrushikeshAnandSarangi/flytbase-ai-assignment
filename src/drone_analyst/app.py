@@ -79,7 +79,10 @@ class AppServices:
 
         run_id = "demo-hybrid-01"
         packets = build_packets_from_scenario("standard_gate_and_garage", run_id=run_id)
-        self.make_runner().run(packets, scenario_name="standard_gate_and_garage", pipeline_mode="hybrid")
+        # Seed initial demo quickly without blocking Render startup port-binding on external LLM calls
+        self.make_runner(provider_override="mock").run(
+            packets, scenario_name="standard_gate_and_garage", pipeline_mode="hybrid"
+        )
 
 
 def create_app(custom_settings: Settings | None = None) -> FastAPI:

@@ -118,16 +118,19 @@ def generate_sample_patrol_video(output_path: str | Path, fps: int = 4, duration
 
             t = i / fps
             if 2.0 <= t < 4.0:
-                # Moving blue truck rectangle
-                x = int(40 + (t - 2.0) * 80)
-                cv2.rectangle(frame, (x, 85), (x + 75, 128), (210, 110, 30), -1)
-                cv2.putText(frame, "BLUE F150", (x, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (220, 220, 255), 1)
+                # High-contrast moving blue truck so OpenCV frame delta cleanly triggers (>0.045)
+                x = int(20 + (t - 2.0) * 85)
+                cv2.rectangle(frame, (x, 45), (x + 145, 130), (240, 140, 40), -1)
+                cv2.rectangle(frame, (x + 100, 60), (x + 140, 92), (235, 245, 255), -1)
+                cv2.circle(frame, (x + 30, 132), 14, (200, 200, 200), -1)
+                cv2.circle(frame, (x + 115, 132), 14, (200, 200, 200), -1)
+                cv2.putText(frame, "BLUE FORD F150 TRUCK", (x + 4, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 1)
             elif t >= 4.0:
-                # Person silhouette near gate
-                px = 180 + int((t - 4.0) * 18)
-                cv2.circle(frame, (px, 95), 9, (210, 210, 210), -1)
-                cv2.rectangle(frame, (px - 8, 105), (px + 8, 132), (180, 180, 200), -1)
-                cv2.putText(frame, "PERSON", (px - 22, 82), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (120, 200, 255), 1)
+                # High-contrast person figure near gate
+                px = 160 + int((t - 4.0) * 28)
+                cv2.circle(frame, (px, 60), 16, (240, 240, 245), -1)
+                cv2.rectangle(frame, (px - 26, 78), (px + 26, 136), (220, 225, 240), -1)
+                cv2.putText(frame, "PERSON AT GATE", (px - 52, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (140, 225, 255), 1)
 
             writer.write(frame)
     finally:

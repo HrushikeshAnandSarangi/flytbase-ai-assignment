@@ -68,7 +68,7 @@ class EmbeddingService:
                     model=settings.gemini_embedding_model,
                     google_api_key=settings.google_api_key,
                 )
-                self._dim = 768
+                self._dim = 3072 if "embedding-001" in settings.gemini_embedding_model else 768
             except Exception:
                 self._client = None
                 self.provider = "mock"

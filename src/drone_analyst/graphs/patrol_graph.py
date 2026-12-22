@@ -296,10 +296,10 @@ class PatrolRunner:
 
             if key not in entity_visits and obj.label.lower() in ("truck", "van", "car"):
                 matches = self.qdrant.find_similar_entities(
-                    entity_text=canonical,
+                    entity_text=f"{canonical} entering {pkt.zone}",
                     run_id=state["run_id"],
                     object_label=obj.label.lower(),
-                    score_threshold=0.72,
+                    score_threshold=0.62,
                     limit=3,
                 )
                 if matches:

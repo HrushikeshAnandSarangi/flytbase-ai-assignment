@@ -24,8 +24,8 @@ class Settings(BaseSettings):
     google_api_key: str = Field(default="")
     openai_api_key: str = Field(default="")
 
-    gemini_model: str = Field(default="gemini-2.0-flash")
-    gemini_embedding_model: str = Field(default="models/text-embedding-004")
+    gemini_model: str = Field(default="gemini-3.5-flash-lite")
+    gemini_embedding_model: str = Field(default="models/gemini-embedding-001")
     openai_model: str = Field(default="gpt-4o-mini")
     openai_embedding_model: str = Field(default="text-embedding-3-small")
 

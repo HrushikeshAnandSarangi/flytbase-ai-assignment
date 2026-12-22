@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-23
+### Fixed
+- Tuned Qdrant entity Re-ID similarity threshold (`0.72` -> `0.62`) in `src/drone_analyst/graphs/patrol_graph.py` based on live `gemini-embedding-001` cosine measurements (`~0.69`), ensuring cross-phrasing vehicle re-identification merges reliably.
+- Increased contrast and scale of simulated objects in `generate_sample_patrol_video` (`src/drone_analyst/video_ingest.py`) so OpenCV motion delta cleanly triggers Path A Reflex Gate during live multimodal VLM demos.
+
+## [0.12.1] - 2026-12-23
+### Fixed
+- Updated default Gemini models in `src/drone_analyst/config.py` to live-verified `gemini-3.5-flash-lite` and `models/gemini-embedding-001` (replacing retired `gemini-2.0-flash` and `models/text-embedding-004`).
+- Updated `EmbeddingService` to use `3072` dimensions for `models/gemini-embedding-001` so Qdrant Cloud collection creation matches live embedding vectors.
+- Added `extract_text_content` in `src/drone_analyst/llm.py` (used by `summarize_patrol` and `AnalystQAAgent`) to normalize Gemini 3.x list content blocks cleanly into plain text.
+- Configured startup demo seeding in `src/drone_analyst/app.py` to use fast deterministic seeding so Render `/health` port-binding never blocks on startup.
+
 ## [0.12.0] - 2026-12-23
 ### Added
 - Added 5 ground-truth labeled scenarios (`stationary_midnight_loiterer`, `truck_entering_twice`, `daytime_delivery_negative_control`, `telemetry_safety_emergencies`, `single_frame_shadow_trap`) in `src/drone_analyst/telemetry.py`.

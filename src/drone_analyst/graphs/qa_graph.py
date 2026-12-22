@@ -10,7 +10,7 @@ from langgraph.graph import END, StateGraph
 from langgraph.graph.message import add_messages
 from langsmith import traceable
 
-from drone_analyst.llm import AnalystLLMService
+from drone_analyst.llm import AnalystLLMService, extract_text_content
 from drone_analyst.schemas import QAResponse
 from drone_analyst.storage.qdrant_store import QdrantFrameIndex
 from drone_analyst.storage.sqlite_store import SQLiteOpsStore
@@ -299,7 +299,7 @@ class AnalystQAAgent:
                 config={"run_name": "analyst_qa_react", "recursion_limit": 20},
             )
             final_msg = out["messages"][-1]
-            answer_text = str(getattr(final_msg, "content", "")).strip()
+            answer_text = extract_text_content(getattr(final_msg, "content", ""))
             if not answer_text:
                 return self._run_offline_graph(question, run_id, tools_map)
             return QAResponse(

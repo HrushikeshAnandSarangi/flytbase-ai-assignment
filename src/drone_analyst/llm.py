@@ -11,6 +11,21 @@ from drone_analyst.config import Settings
 from drone_analyst.schemas import CriticVerdict, DetectedObject, FrameTelemetryPacket, VisionObservation
 
 
+def extract_text_content(content: Any) -> str:
+    """Normalize LangChain message content (str or list of content blocks) to clean plain text."""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("type") == "text":
+                parts.append(str(item.get("text", "")))
+        return " ".join(p.strip() for p in parts if p.strip()).strip()
+    return str(content).strip()
+
+
 def configure_langsmith_env(settings: Settings) -> bool:
     """Propagate LangSmith environment settings if an API key is configured."""
     if settings.langsmith_api_key and settings.langsmith_tracing:
@@ -161,7 +176,6 @@ class AnalystLLMService:
             return ChatGoogleGenerativeAI(
                 model=self.settings.gemini_model,
                 google_api_key=self.settings.google_api_key,
-                temperature=0.1,
             )
         if provider == "openai" and self.settings.openai_api_key:
             from langchain_openai import ChatOpenAI
@@ -299,7 +313,7 @@ class AnalystLLMService:
         try:
             msg = self._chat_model.invoke([HumanMessage(content=prompt)])
             usage = getattr(msg, "usage_metadata", None) or {}
-            text = str(msg.content).strip().replace("\n", " ")
+            text = extract_text_content(msg.content).replace("\n", " ")
             return text, int(usage.get("total_tokens", 120))
         except Exception:
             return (
