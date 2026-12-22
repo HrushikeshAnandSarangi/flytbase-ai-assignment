@@ -72,6 +72,9 @@
         <button id="btn-compare-all" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition">
           Compare All 3 Modes
         </button>
+        <button id="btn-run-eval" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium transition">
+          Run 6-Scenario Eval &amp; Sweep
+        </button>
       </div>
 
       <!-- Tab 2: Video -->
@@ -252,6 +255,48 @@
           </thead>
           <tbody id="comparison-body" class="divide-y divide-slate-800/70 mono"></tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- Labeled Evaluation & Gate Threshold Sweep -->
+    <section id="eval-section" class="card p-4 space-y-3 hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold text-white">6-Scenario Labeled Evaluation &amp; Gate Threshold Sweep</h2>
+          <p class="text-xs text-slate-400">Measures Alert Precision/Recall, False-Positive Rate, Safety Latency, Qdrant Recall@5, and Reflex Gate sensitivity.</p>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs text-left border-collapse">
+            <thead>
+              <tr class="border-b border-slate-800 text-slate-400">
+                <th class="py-2 pr-2">Mode</th>
+                <th class="py-2 px-2">Precision</th>
+                <th class="py-2 px-2">Recall</th>
+                <th class="py-2 px-2">FP Rate</th>
+                <th class="py-2 px-2">Recall@5</th>
+                <th class="py-2 px-2">Alert ms</th>
+                <th class="py-2 pl-2">Tokens</th>
+              </tr>
+            </thead>
+            <tbody id="eval-body" class="divide-y divide-slate-800/70 mono"></tbody>
+          </table>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs text-left border-collapse">
+            <thead>
+              <tr class="border-b border-slate-800 text-slate-400">
+                <th class="py-2 pr-2">Motion Thresh</th>
+                <th class="py-2 px-2">Zone Sample</th>
+                <th class="py-2 px-2">Heartbeat</th>
+                <th class="py-2 px-2">Gated Out %</th>
+                <th class="py-2 pl-2">Alerts Missed %</th>
+              </tr>
+            </thead>
+            <tbody id="sweep-body" class="divide-y divide-slate-800/70 mono"></tbody>
+          </table>
+        </div>
       </div>
     </section>
   </main>

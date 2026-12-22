@@ -92,3 +92,21 @@ Results observed by running `python -m drone_analyst.benchmark --compare-all` ac
 
 * **`hybrid` vs `arch3`:** `14.5%` fewer tokens and `20.0%` fewer Critic calls.
 * **`hybrid` vs `arch2`:** Suppressed `2` false-positive alerts (`wind/cat` and `headlight glare`) while keeping all genuine midnight alerts.
+
+---
+
+## 5. Observed 6-Scenario Labeled Evaluation & Gate Threshold Sweep
+Results observed from `python -m drone_analyst.benchmark --evaluate-suite` and `--sweep-thresholds` across all 6 labeled scenarios (stationary midnight loiterer, truck entering twice, daytime delivery negative control, telemetry safety emergencies, single-frame shadow trap, and synthetic MP4 clip):
+
+| Mode | Precision | Recall | FP Rate | Recall@5 | Avg Alert Latency (ms) | VLM Calls | Critic Calls | Gated Frames | Total Tokens |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `arch2` | 0.75 | 1.0 | 0.333 | 1.0 | 4.68 | 18 | 0 | 10/28 | 2578 |
+| `arch3` | 1.0 | 1.0 | 0.0 | 1.0 | 10.0 | 28 | 28 | 0/28 | 7212 |
+| **`hybrid` (Default)** | **1.0** | **1.0** | **0.0** | **1.0** | **6.68** | **18** | **10** | **10/28** | **4048** |
+
+### Gate Threshold Sweep (`hybrid` mode)
+| `motion_delta_threshold` | `tracked_zone_sample_sec` | `frame_heartbeat_sec` | Frames Gated Out (%) | Alerts Missed (%) | VLM Calls |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| `0.02` | `2.0s` | `5.0s` | 28.6% | 0.0% | 10 |
+| **`0.045` (Default)** | **`3.0s`** | **`10.0s`** | **35.7%** | **0.0%** | **9** |
+| `0.08` | `5.0s` | `15.0s` | 64.3% | 0.0% | 5 |

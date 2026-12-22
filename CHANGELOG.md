@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-23
+### Added
+- Added 5 ground-truth labeled scenarios (`stationary_midnight_loiterer`, `truck_entering_twice`, `daytime_delivery_negative_control`, `telemetry_safety_emergencies`, `single_frame_shadow_trap`) in `src/drone_analyst/telemetry.py`.
+- Implemented `evaluate_labeled_suite` (Precision, Recall, FP Rate, Alert Latency, Qdrant `Recall@5`, Tokens/Cost across 6 scenarios including a synthetic real MP4 clip) and `sweep_gate_thresholds` in `src/drone_analyst/benchmark.py`.
+- Added `/api/health` (`storage_mode` reporting), `POST /api/evaluate`, and `POST /api/sweep-thresholds` in `src/drone_analyst/app.py`, plus Qdrant Cloud-to-`:memory:` degraded fallback in `qdrant_store.py`.
+- Updated the Ops Dashboard (`index.html`, `app.js`) to display `SAFETY BYPASS` vs `VISUAL` alerts, alert latencies, `EntityVisitState` transitions, and the live 6-Scenario Evaluation & Gate Sweep panel.
+- Added comprehensive tests in `tests/test_labeled_evaluation_suite.py`.
+
+### Updated
+- Recorded observed 6-scenario evaluation and threshold-sweep benchmarks in `docs/DECISIONS_AND_TRADEOFFS.md`.
+
 ## [0.11.0] - 2026-12-23
 ### Added
 - Wired `telemetry_safety_check` node into `src/drone_analyst/graphs/patrol_graph.py` so `TELEMETRY_SAFETY` alerts fire immediately (<50ms) and bypass both Reflex Gate and Critic across all modes (`hybrid`, `arch2`, `arch3`).

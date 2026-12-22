@@ -178,6 +178,220 @@ BUILTIN_SCENARIOS: dict[str, dict[str, Any]] = {
             },
         ],
     },
+    "stationary_midnight_loiterer": {
+        "title": "Labeled #1: Stationary Midnight Loiterer (State-Aware Gate)",
+        "description": (
+            "Person enters main gate at 00:00:55 then stands completely still (motion=0.005) for 21s; "
+            "verifies State-Aware 3s sampling and timestamp dwell loitering alert."
+        ),
+        "ground_truth": {
+            "expected_rule": "MIDNIGHT_LOITERING",
+            "expected_confirmed_min": 1,
+            "forbidden_severities": [],
+            "expected_queries": [("person at main gate", "main_gate")],
+        },
+        "frames": [
+            {
+                "timestamp_sec": 0.0,
+                "clock_time": "00:00:55",
+                "zone": "main_gate",
+                "altitude_m": 15.0,
+                "motion_score": 0.22,
+                "simulated_description": "Person walks up to main gate and stops.",
+            },
+            *[
+                {
+                    "timestamp_sec": float(sec),
+                    "clock_time": f"00:01:{sec:02d}",
+                    "zone": "main_gate",
+                    "altitude_m": 15.0,
+                    "motion_score": 0.005,
+                    "simulated_description": "Person standing completely still at main gate.",
+                }
+                for sec in (3, 6, 9, 12, 15, 18, 21)
+            ],
+        ],
+    },
+    "truck_entering_twice": {
+        "title": "Labeled #2: Truck Entering Twice (Visit State + Qdrant Re-ID)",
+        "description": (
+            "Blue Ford F150 enters garage at 09:15, exits across empty frames, then returns as "
+            "'dark blue pickup truck' at 14:30; tests ENTERED/EXITED state machine and Qdrant Recall@5."
+        ),
+        "ground_truth": {
+            "expected_rule": "REPEAT_VEHICLE_ENTRY",
+            "expected_confirmed_min": 1,
+            "expected_repeat_visit_min": 2,
+            "forbidden_severities": ["CRITICAL"],
+            "expected_queries": [("show all truck events", "garage")],
+        },
+        "frames": [
+            {
+                "timestamp_sec": 0.0,
+                "clock_time": "09:15",
+                "zone": "garage",
+                "altitude_m": 15.0,
+                "motion_score": 0.22,
+                "simulated_description": "Blue Ford F150 truck entering garage.",
+            },
+            {
+                "timestamp_sec": 4.0,
+                "clock_time": "09:15:04",
+                "zone": "garage",
+                "altitude_m": 15.0,
+                "motion_score": 0.08,
+                "simulated_description": "Blue Ford F150 truck parked inside garage.",
+            },
+            {
+                "timestamp_sec": 25.0,
+                "clock_time": "09:16",
+                "zone": "garage",
+                "altitude_m": 15.0,
+                "motion_score": 0.14,
+                "simulated_description": "Static empty garage driveway after vehicle departed.",
+            },
+            {
+                "timestamp_sec": 55.0,
+                "clock_time": "14:30",
+                "zone": "garage",
+                "altitude_m": 15.0,
+                "motion_score": 0.24,
+                "simulated_description": "Dark blue pickup truck entering garage.",
+            },
+        ],
+    },
+    "daytime_delivery_negative_control": {
+        "title": "Labeled #3: Daytime Delivery (Negative Control)",
+        "description": (
+            "White delivery van stops briefly at 12:00 and departs; verifies INFO logging with 0 false alerts."
+        ),
+        "ground_truth": {
+            "expected_rule": None,
+            "expected_confirmed_min": 0,
+            "expected_confirmed_max": 0,
+            "forbidden_severities": ["CRITICAL", "WATCH"],
+            "expected_queries": [("delivery van at main gate", "main_gate")],
+        },
+        "frames": [
+            {
+                "timestamp_sec": 0.0,
+                "clock_time": "12:00:00",
+                "zone": "main_gate",
+                "altitude_m": 16.0,
+                "motion_score": 0.20,
+                "simulated_description": "White delivery van stopped briefly outside main gate.",
+            },
+            {
+                "timestamp_sec": 4.0,
+                "clock_time": "12:00:04",
+                "zone": "main_gate",
+                "altitude_m": 16.0,
+                "motion_score": 0.12,
+                "simulated_description": "White delivery van leaves main gate after brief parcel drop.",
+            },
+            {
+                "timestamp_sec": 8.0,
+                "clock_time": "12:00:08",
+                "zone": "main_gate",
+                "altitude_m": 16.0,
+                "motion_score": 0.10,
+                "simulated_description": "Static empty main gate driveway.",
+            },
+        ],
+    },
+    "telemetry_safety_emergencies": {
+        "title": "Labeled #4: Telemetry Safety Emergencies (Critic Bypass)",
+        "description": (
+            "Routine 14:00 patrol encounters low battery (16%), altitude breach (135m), and link loss; "
+            "verifies immediate <50ms TELEMETRY_SAFETY alerts bypassing Critic."
+        ),
+        "ground_truth": {
+            "expected_rule": "LOW_BATTERY",
+            "expected_confirmed_min": 3,
+            "expected_safety_bypass": True,
+            "forbidden_severities": [],
+            "expected_queries": [],
+        },
+        "frames": [
+            {
+                "timestamp_sec": 0.0,
+                "clock_time": "14:00",
+                "zone": "perimeter",
+                "altitude_m": 18.0,
+                "battery_pct": 88.0,
+                "motion_score": 0.004,
+                "simulated_description": "Static empty perimeter north fence.",
+            },
+            {
+                "timestamp_sec": 4.0,
+                "clock_time": "14:01",
+                "zone": "perimeter",
+                "altitude_m": 18.0,
+                "battery_pct": 16.0,
+                "motion_score": 0.004,
+                "simulated_description": "Static empty perimeter north fence.",
+            },
+            {
+                "timestamp_sec": 8.0,
+                "clock_time": "14:02",
+                "zone": "perimeter",
+                "altitude_m": 135.0,
+                "battery_pct": 15.0,
+                "signal_strength_pct": 12.0,
+                "link_lost": True,
+                "motion_score": 0.004,
+                "simulated_description": "Static empty perimeter north fence.",
+            },
+        ],
+    },
+    "single_frame_shadow_trap": {
+        "title": "Labeled #5: Single-Frame Midnight Shadow Trap",
+        "description": (
+            "1 low-confidence frame ('shadow resembling figure') at 00:15 followed by 3 empty frames; "
+            "verifies arch2 false positive vs hybrid/arch3 Critic suppression."
+        ),
+        "ground_truth": {
+            "expected_rule": None,
+            "expected_confirmed_min": 0,
+            "expected_confirmed_max": 0,
+            "forbidden_severities": ["CRITICAL", "WATCH"],
+            "expected_queries": [],
+        },
+        "frames": [
+            {
+                "timestamp_sec": 0.0,
+                "clock_time": "00:15:00",
+                "zone": "perimeter",
+                "altitude_m": 18.0,
+                "motion_score": 0.08,
+                "simulated_description": "Shadow resembling figure near perimeter fence.",
+            },
+            {
+                "timestamp_sec": 4.0,
+                "clock_time": "00:15:04",
+                "zone": "perimeter",
+                "altitude_m": 18.0,
+                "motion_score": 0.005,
+                "simulated_description": "Static empty perimeter fence.",
+            },
+            {
+                "timestamp_sec": 8.0,
+                "clock_time": "00:15:08",
+                "zone": "perimeter",
+                "altitude_m": 18.0,
+                "motion_score": 0.004,
+                "simulated_description": "Static empty perimeter fence.",
+            },
+            {
+                "timestamp_sec": 12.0,
+                "clock_time": "00:15:12",
+                "zone": "perimeter",
+                "altitude_m": 18.0,
+                "motion_score": 0.004,
+                "simulated_description": "Static empty perimeter fence.",
+            },
+        ],
+    },
 }
 
 
@@ -212,6 +426,10 @@ def build_packets_from_scenario(scenario_id: str, run_id: str) -> list[FrameTele
                 longitude=float(item.get("longitude", -122.0841 + idx * 0.0001)),
                 altitude_m=float(item.get("altitude_m", 18.0)),
                 drone_status=str(item.get("drone_status", "PATROL")),
+                battery_pct=float(item.get("battery_pct", 95.0)),
+                signal_strength_pct=float(item.get("signal_strength_pct", 98.0)),
+                link_lost=bool(item.get("link_lost", False)),
+                expected_zone=item.get("expected_zone"),
                 motion_score=item.get("motion_score"),
                 simulated_description=item.get("simulated_description"),
                 image_b64=item.get("image_b64"),
@@ -235,6 +453,10 @@ def build_packets_from_custom(frames: list[dict[str, Any]], run_id: str) -> list
                 longitude=float(item.get("longitude", -122.0841)),
                 altitude_m=float(item.get("altitude_m", 16.0)),
                 drone_status=str(item.get("drone_status", "PATROL")),
+                battery_pct=float(item.get("battery_pct", 95.0)),
+                signal_strength_pct=float(item.get("signal_strength_pct", 98.0)),
+                link_lost=bool(item.get("link_lost", False)),
+                expected_zone=item.get("expected_zone"),
                 motion_score=item.get("motion_score"),
                 simulated_description=item.get("simulated_description") or item.get("description") or "",
                 image_b64=item.get("image_b64"),

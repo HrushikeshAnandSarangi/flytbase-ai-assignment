@@ -13,7 +13,11 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from drone_analyst.benchmark import run_three_mode_benchmark
+from drone_analyst.benchmark import (
+    evaluate_labeled_suite,
+    run_three_mode_benchmark,
+    sweep_gate_thresholds,
+)
 from drone_analyst.config import PipelineMode, Settings, get_settings
 from drone_analyst.embeddings import EmbeddingService
 from drone_analyst.graphs.patrol_graph import PatrolRunner
@@ -105,6 +109,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         return FileResponse(STATIC_DIR / "index.html")
 
     @app.get("/health")
+    @app.get("/api/health")
     def health() -> dict[str, Any]:
         svc = get_services()
         return {
@@ -112,6 +117,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "default_pipeline_mode": svc.settings.pipeline_mode,
             "llm_provider": svc.llm.provider,
             "qdrant_mode": "cloud" if svc.qdrant.is_cloud else "memory",
+            "storage_mode": svc.qdrant.storage_mode,
             "langsmith_enabled": bool(svc.settings.langsmith_api_key and svc.settings.langsmith_tracing),
             "langsmith_project": svc.settings.langsmith_project,
         }
@@ -267,6 +273,16 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             return run_three_mode_benchmark(svc.make_runner(), scenario_id=scenario_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/evaluate")
+    def api_evaluate_suite() -> dict[str, Any]:
+        svc = get_services()
+        return evaluate_labeled_suite(svc.settings, svc.llm, svc.qdrant, svc.sqlite)
+
+    @app.post("/api/sweep-thresholds")
+    def api_sweep_thresholds() -> dict[str, Any]:
+        svc = get_services()
+        return {"rows": sweep_gate_thresholds(svc.settings, svc.llm, svc.qdrant, svc.sqlite)}
 
     return app
 

@@ -22,20 +22,32 @@ class QdrantFrameIndex:
         self.settings = settings
         self.embedder = embedder
         self.is_cloud = False
+        self.storage_mode = "qdrant_memory_fallback"
+        self.collection_name = f"{settings.qdrant_collection_prefix}_{self.embedder.dimension}"
 
         if client is not None:
             self.client = client
-        elif settings.qdrant_url:
-            self.client = QdrantClient(
-                url=settings.qdrant_url,
-                api_key=settings.qdrant_api_key or None,
-                timeout=15.0,
-            )
-            self.is_cloud = True
-        else:
-            self.client = QdrantClient(":memory:")
+            self._ensure_collection()
+            return
 
-        self.collection_name = f"{settings.qdrant_collection_prefix}_{self.embedder.dimension}"
+        if settings.qdrant_url:
+            try:
+                cloud_client = QdrantClient(
+                    url=settings.qdrant_url,
+                    api_key=settings.qdrant_api_key or None,
+                    timeout=10.0,
+                )
+                self.client = cloud_client
+                self.is_cloud = True
+                self.storage_mode = "qdrant_cloud"
+                self._ensure_collection()
+                return
+            except Exception:
+                # Degraded mode: gracefully fall back to in-memory Qdrant
+                self.is_cloud = False
+                self.storage_mode = "qdrant_memory_fallback"
+
+        self.client = QdrantClient(":memory:")
         self._ensure_collection()
 
     def _ensure_collection(self) -> None:

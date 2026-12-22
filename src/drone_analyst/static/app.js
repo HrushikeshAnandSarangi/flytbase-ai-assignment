@@ -31,10 +31,13 @@ function renderRunResult(result) {
   $("run-meta-mode").textContent = `Mode: ${m.pipeline_mode} (${m.provider_used})`;
 
   const chips = Object.entries(result.entity_counts || {});
+  const visits = result.entity_visits || {};
   $("entity-chips").innerHTML = chips.length
-    ? chips.map(([name, cnt]) =>
-        `<span class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-xs text-slate-200">${name} <strong class="text-cyan-300">${cnt}x</strong></span>`
-      ).join("")
+    ? chips.map(([name, cnt]) => {
+        const v = visits[name];
+        const statusTag = v ? ` · ${v.status} (${(v.events || []).join("→")})` : "";
+        return `<span class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-xs text-slate-200">${name} <strong class="text-cyan-300">${cnt}x</strong><span class="text-slate-400 text-[10px]">${statusTag}</span></span>`;
+      }).join("")
     : `<span class="text-xs text-slate-500">No entities tracked</span>`;
 
   const gatedPct = m.total_frames ? Math.round((m.frames_gated_out / m.total_frames) * 100) : 0;
@@ -53,8 +56,10 @@ function renderRunResult(result) {
     alertsEl.innerHTML = result.alerts.map((a) => `
       <div class="p-3 rounded-lg bg-slate-950 border ${a.critic_status === "SUPPRESSED" ? "border-slate-800 opacity-70" : "border-slate-700"} space-y-1.5">
         <div class="flex items-center justify-between gap-2">
-          <div>${severityBadge(a.severity, a.critic_status)}</div>
-          <span class="text-[11px] mono text-slate-400">${a.clock_time} · ${a.zone}</span>
+          <div class="flex items-center gap-1.5">${severityBadge(a.severity, a.critic_status)}
+            <span class="px-1.5 py-0.5 rounded text-[10px] ${a.alert_source === "TELEMETRY_SAFETY" ? "bg-rose-950 text-rose-300 border border-rose-700/50" : "bg-slate-900 text-slate-400 border border-slate-800"}">${a.alert_source === "TELEMETRY_SAFETY" ? "SAFETY BYPASS" : "VISUAL"}</span>
+          </div>
+          <span class="text-[11px] mono text-slate-400">${a.clock_time} · ${a.zone} · ${a.alert_latency_ms || 0}ms</span>
         </div>
         <div class="text-slate-100 font-medium text-xs">${a.message}</div>
         <div class="text-[11px] text-cyan-300">Recommendation: ${a.recommendation}</div>
@@ -80,7 +85,7 @@ async function loadHealthAndInitial() {
   const [hRes, sRes] = await Promise.all([fetch("/health"), fetch("/api/scenarios")]);
   const health = await hRes.json();
   $("badge-provider").textContent = `LLM: ${health.llm_provider}`;
-  $("badge-qdrant").textContent = `Qdrant: ${health.qdrant_mode}`;
+  $("badge-qdrant").textContent = `Qdrant: ${health.storage_mode || health.qdrant_mode}`;
   $("badge-langsmith").textContent = health.langsmith_enabled ? `LangSmith: ${health.langsmith_project}` : "LangSmith: local";
 
   const scenariosData = await sRes.json();
@@ -195,6 +200,43 @@ async function compareAllModes() {
   setBanner("3-mode comparison complete. Inspect the Trade-Off Metrics table below.");
   await refreshRunsAndComparison();
   await runSearch();
+}
+
+async function runEvalAndSweep() {
+  setBanner("Running 6-scenario labeled evaluation suite & Reflex Gate threshold sweep...");
+  const [evalRes, sweepRes] = await Promise.all([
+    fetch("/api/evaluate", { method: "POST" }),
+    fetch("/api/sweep-thresholds", { method: "POST" }),
+  ]);
+  const evalData = await evalRes.json();
+  const sweepData = await sweepRes.json();
+
+  $("eval-section").classList.remove("hidden");
+  $("eval-body").innerHTML = ["arch2", "arch3", "hybrid"].map((m) => {
+    const d = evalData.modes[m];
+    return `
+      <tr class="${m === "hybrid" ? "bg-emerald-500/5 text-emerald-200" : "text-slate-300"}">
+        <td class="py-1.5 pr-2 font-semibold">${m}</td>
+        <td class="py-1.5 px-2">${d.precision}</td>
+        <td class="py-1.5 px-2">${d.recall}</td>
+        <td class="py-1.5 px-2">${d.false_positive_rate}</td>
+        <td class="py-1.5 px-2">${d.recall_at_5}</td>
+        <td class="py-1.5 px-2">${d.avg_alert_latency_ms}</td>
+        <td class="py-1.5 pl-2">${d.total_tokens}</td>
+      </tr>
+    `;
+  }).join("");
+
+  $("sweep-body").innerHTML = (sweepData.rows || []).map((r) => `
+    <tr class="${r.motion_delta_threshold === 0.045 ? "bg-cyan-500/5 text-cyan-200" : "text-slate-300"}">
+      <td class="py-1.5 pr-2">${r.motion_delta_threshold}</td>
+      <td class="py-1.5 px-2">${r.tracked_zone_sample_sec}s</td>
+      <td class="py-1.5 px-2">${r.frame_heartbeat_sec}s</td>
+      <td class="py-1.5 px-2">${r.frames_gated_out_pct}%</td>
+      <td class="py-1.5 pl-2">${r.alerts_missed_pct}%</td>
+    </tr>
+  `).join("");
+  setBanner("6-scenario evaluation and threshold sweep complete.");
 }
 
 async function runVideo(useSynthetic) {
@@ -335,6 +377,7 @@ $("run-select").addEventListener("change", async (e) => {
 
 $("btn-run-stream").addEventListener("click", runStreamPatrol);
 $("btn-compare-all").addEventListener("click", compareAllModes);
+$("btn-run-eval").addEventListener("click", runEvalAndSweep);
 $("btn-run-video").addEventListener("click", () => runVideo(false));
 $("btn-run-synthetic").addEventListener("click", () => runVideo(true));
 $("btn-run-custom").addEventListener("click", runCustomStream);
