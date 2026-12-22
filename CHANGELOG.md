@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+### Added
+- Implemented `src/drone_analyst/embeddings.py` supporting Gemini, OpenAI, and deterministic domain-aware offline embeddings.
+- Implemented `src/drone_analyst/storage/sqlite_store.py` for relational patrol runs, frame logs, alerts, and multi-mode benchmark comparisons.
+- Implemented `src/drone_analyst/storage/qdrant_store.py` for hybrid semantic + payload-filtered frame search, entity re-identification, and Critic neighbor-frame context retrieval (with automatic `:memory:` fallback when `QDRANT_URL` is unset).
+- Added unit tests in `tests/test_storage.py`.
+
 ## [0.2.0] - 2026-12-23
 ### Added
 - Scaffolded Python package (`pyproject.toml`, `requirements.txt`, `.env.example`, `.gitignore`, `README.md`).
