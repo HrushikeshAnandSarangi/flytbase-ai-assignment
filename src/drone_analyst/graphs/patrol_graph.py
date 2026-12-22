@@ -1,0 +1,517 @@
+"""Multi-mode LangGraph StateGraph supporting hybrid (default), arch2, and arch3 pipelines."""
+
+import time
+from typing import Any, Callable, TypedDict
+import uuid
+
+from langgraph.graph import END, StateGraph
+from langsmith import traceable
+
+from drone_analyst.config import PipelineMode, Settings
+from drone_analyst.llm import AnalystLLMService
+from drone_analyst.rules import evaluate_policy_rules, evaluate_reflex_gate
+from drone_analyst.schemas import (
+    AlertEvent,
+    DetectedObject,
+    FrameLogEntry,
+    FrameTelemetryPacket,
+    PatrolRunResult,
+    RunMetrics,
+    VisionObservation,
+)
+from drone_analyst.storage.qdrant_store import QdrantFrameIndex
+from drone_analyst.storage.sqlite_store import SQLiteOpsStore
+
+
+class PatrolState(TypedDict):
+    """Shared graph state flowing across every frame in a patrol session."""
+
+    run_id: str
+    scenario_name: str
+    pipeline_mode: PipelineMode
+    packets: list[dict[str, Any]]
+    cursor: int
+    current_packet: dict[str, Any] | None
+    gated_out: bool
+    gate_reason: str
+    current_observation: dict[str, Any] | None
+    current_entities: list[str]
+    repeat_notes: list[str]
+    candidate_alert: dict[str, Any] | None
+    critic_verdict: dict[str, Any] | None
+    last_analyzed_sec: float | None
+    entity_counts: dict[str, int]
+    zone_person_streaks: dict[str, int]
+    logs: list[dict[str, Any]]
+    alerts: list[dict[str, Any]]
+    frames_gated_out: int
+    vlm_calls: int
+    critic_calls: int
+    total_tokens: int
+    alerts_candidate: int
+    alerts_confirmed: int
+    alerts_suppressed: int
+    frame_started_perf: float
+    run_started_perf: float
+    summary: str
+
+
+def _normalize_entity_key(obj: DetectedObject) -> str:
+    return obj.canonical_name().lower()
+
+
+class PatrolRunner:
+    """Compiles and executes the multi-mode LangGraph Patrol Pipeline."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        llm: AnalystLLMService,
+        qdrant: QdrantFrameIndex,
+        sqlite_store: SQLiteOpsStore,
+        event_callback: Callable[[dict[str, Any]], None] | None = None,
+    ):
+        self.settings = settings
+        self.llm = llm
+        self.qdrant = qdrant
+        self.sqlite_store = sqlite_store
+        self.event_callback = event_callback
+        self.graph = self._compile_graph()
+
+    def _emit(self, event_type: str, payload: dict[str, Any]) -> None:
+        if self.event_callback is not None:
+            self.event_callback({"type": event_type, "data": payload})
+
+    def _compile_graph(self):
+        builder = StateGraph(PatrolState)
+
+        builder.add_node("load_next_packet", self._node_load_next_packet)
+        builder.add_node("reflex_gate", self._node_reflex_gate)
+        builder.add_node("record_gated", self._node_record_gated)
+        builder.add_node("vision_analyze", self._node_vision_analyze)
+        builder.add_node("temporal_reid", self._node_temporal_reid)
+        builder.add_node("policy_evaluate", self._node_policy_evaluate)
+        builder.add_node("critic_verify", self._node_critic_verify)
+        builder.add_node("index_frame", self._node_index_frame)
+        builder.add_node("summarize_patrol", self._node_summarize_patrol)
+
+        builder.set_entry_point("load_next_packet")
+
+        builder.add_conditional_edges(
+            "load_next_packet",
+            self._route_has_packet,
+            {"process": "reflex_gate", "done": "summarize_patrol"},
+        )
+        builder.add_conditional_edges(
+            "reflex_gate",
+            self._route_after_reflex,
+            {"gated": "record_gated", "analyze": "vision_analyze"},
+        )
+        builder.add_edge("record_gated", "load_next_packet")
+        builder.add_edge("vision_analyze", "temporal_reid")
+        builder.add_edge("temporal_reid", "policy_evaluate")
+        builder.add_conditional_edges(
+            "policy_evaluate",
+            self._route_after_policy,
+            {"critic": "critic_verify", "index": "index_frame"},
+        )
+        builder.add_edge("critic_verify", "index_frame")
+        builder.add_edge("index_frame", "load_next_packet")
+        builder.add_edge("summarize_patrol", END)
+
+        return builder.compile()
+
+    def _node_load_next_packet(self, state: PatrolState) -> dict[str, Any]:
+        cursor = state["cursor"]
+        packets = state["packets"]
+        if cursor >= len(packets):
+            return {"current_packet": None}
+        return {
+            "current_packet": packets[cursor],
+            "gated_out": False,
+            "gate_reason": "",
+            "current_observation": None,
+            "current_entities": [],
+            "repeat_notes": [],
+            "candidate_alert": None,
+            "critic_verdict": None,
+            "frame_started_perf": time.perf_counter(),
+        }
+
+    def _route_has_packet(self, state: PatrolState) -> str:
+        return "done" if state["current_packet"] is None else "process"
+
+    def _node_reflex_gate(self, state: PatrolState) -> dict[str, Any]:
+        pkt = FrameTelemetryPacket(**state["current_packet"])
+        mode = state["pipeline_mode"]
+        if mode == "arch3":
+            # Arch 3 bypasses Fast Reflex Gate and runs Perception + Critic on every frame
+            return {"gated_out": False, "gate_reason": "arch3_full_pipeline"}
+
+        should_analyze, reason = evaluate_reflex_gate(
+            pkt,
+            last_analyzed_sec=state["last_analyzed_sec"],
+            heartbeat_sec=self.settings.frame_heartbeat_sec,
+            motion_threshold=self.settings.motion_delta_threshold,
+        )
+        return {"gated_out": not should_analyze, "gate_reason": reason}
+
+    def _route_after_reflex(self, state: PatrolState) -> str:
+        return "gated" if state["gated_out"] else "analyze"
+
+    def _node_record_gated(self, state: PatrolState) -> dict[str, Any]:
+        pkt = FrameTelemetryPacket(**state["current_packet"])
+        latency_ms = round((time.perf_counter() - state["frame_started_perf"]) * 1000.0, 2)
+        entry = FrameLogEntry(
+            run_id=state["run_id"],
+            frame_index=pkt.frame_index,
+            timestamp_sec=pkt.timestamp_sec,
+            clock_time=pkt.clock_time,
+            zone=pkt.zone,
+            latitude=pkt.latitude,
+            longitude=pkt.longitude,
+            altitude_m=pkt.altitude_m,
+            gated_out=True,
+            gate_reason=state["gate_reason"],
+            caption=pkt.simulated_description or "Static frame gated by Path A Reflex.",
+            activity="gated_static",
+            objects=[],
+            entities=[],
+            severity="INFO",
+            log_line=f"[GATED] No significant motion at {pkt.zone}, {pkt.clock_time} ({state['gate_reason']}).",
+            latency_ms=latency_ms,
+            tokens_used=0,
+            critic_status="SKIPPED",
+        )
+        dumped = entry.model_dump()
+        self._emit("frame_gated", dumped)
+        return {
+            "cursor": state["cursor"] + 1,
+            "frames_gated_out": state["frames_gated_out"] + 1,
+            "logs": [*state["logs"], dumped],
+        }
+
+    def _node_vision_analyze(self, state: PatrolState) -> dict[str, Any]:
+        pkt = FrameTelemetryPacket(**state["current_packet"])
+        obs = self.llm.analyze_frame(pkt)
+        return {
+            "current_observation": obs.model_dump(),
+            "vlm_calls": state["vlm_calls"] + 1,
+            "total_tokens": state["total_tokens"] + obs.tokens_used,
+            "last_analyzed_sec": pkt.timestamp_sec,
+        }
+
+    def _node_temporal_reid(self, state: PatrolState) -> dict[str, Any]:
+        pkt = FrameTelemetryPacket(**state["current_packet"])
+        obs = VisionObservation(**state["current_observation"])
+
+        entity_counts = dict(state["entity_counts"])
+        zone_streaks = dict(state["zone_person_streaks"])
+        current_entities: list[str] = []
+        repeat_notes: list[str] = []
+        has_person = False
+
+        for obj in obs.objects:
+            canonical = obj.canonical_name()
+            current_entities.append(canonical)
+            key = _normalize_entity_key(obj)
+            if obj.label.lower() == "person":
+                has_person = True
+
+            # Check Qdrant semantic Re-ID if exact key isn't already incremented
+            prior_count = entity_counts.get(key, 0)
+            if prior_count == 0 and obj.label.lower() in ("truck", "van", "car"):
+                matches = self.qdrant.find_similar_entities(
+                    entity_text=canonical,
+                    run_id=state["run_id"],
+                    object_label=obj.label.lower(),
+                    score_threshold=0.72,
+                    limit=3,
+                )
+                if matches:
+                    # Merge into the earliest matching canonical entity key
+                    prior_entities = matches[0].get("entities") or []
+                    if prior_entities:
+                        matched_key = prior_entities[0].lower()
+                        prior_count = entity_counts.get(matched_key, len(matches))
+                        key = matched_key
+
+            new_count = prior_count + 1
+            entity_counts[key] = new_count
+            if new_count >= 2:
+                repeat_notes.append(f"{canonical} seen {new_count} times today")
+
+        if has_person:
+            zone_streaks[pkt.zone] = zone_streaks.get(pkt.zone, 0) + 1
+        else:
+            zone_streaks[pkt.zone] = 0
+
+        return {
+            "entity_counts": entity_counts,
+            "zone_person_streaks": zone_streaks,
+            "current_entities": current_entities,
+            "repeat_notes": repeat_notes,
+        }
+
+    def _node_policy_evaluate(self, state: PatrolState) -> dict[str, Any]:
+        pkt = FrameTelemetryPacket(**state["current_packet"])
+        obs = VisionObservation(**state["current_observation"])
+        streak = state["zone_person_streaks"].get(pkt.zone, 0)
+
+        candidate = evaluate_policy_rules(
+            pkt,
+            obs,
+            repeat_counts=state["entity_counts"],
+            zone_person_streak=streak,
+        )
+        return {
+            "candidate_alert": candidate,
+            "alerts_candidate": state["alerts_candidate"] + (1 if candidate else 0),
+        }
+
+    def _route_after_policy(self, state: PatrolState) -> str:
+        mode = state["pipeline_mode"]
+        if mode == "arch3":
+            return "critic"
+        if mode == "hybrid" and state["candidate_alert"] is not None:
+            return "critic"
+        return "index"
+
+    def _node_critic_verify(self, state: PatrolState) -> dict[str, Any]:
+        pkt = FrameTelemetryPacket(**state["current_packet"])
+        obs = VisionObservation(**state["current_observation"])
+        neighbors = self.qdrant.get_recent_zone_frames(
+            run_id=state["run_id"],
+            zone=pkt.zone,
+            before_frame_index=pkt.frame_index,
+            limit=4,
+        )
+        verdict = self.llm.critique_alert(pkt, obs, state["candidate_alert"], neighbors)
+        return {
+            "critic_verdict": verdict.model_dump(),
+            "critic_calls": state["critic_calls"] + 1,
+            "total_tokens": state["total_tokens"] + verdict.tokens_used,
+        }
+
+    def _node_index_frame(self, state: PatrolState) -> dict[str, Any]:
+        pkt = FrameTelemetryPacket(**state["current_packet"])
+        obs = VisionObservation(**state["current_observation"])
+        candidate = state["candidate_alert"]
+        verdict = state["critic_verdict"]
+
+        alerts = list(state["alerts"])
+        alerts_confirmed = state["alerts_confirmed"]
+        alerts_suppressed = state["alerts_suppressed"]
+        frame_severity = "INFO"
+        critic_status = "SKIPPED"
+
+        if candidate is not None:
+            if verdict is None:
+                # Arch 2: no Critic verification
+                critic_status = "SKIPPED"
+                frame_severity = candidate["severity"]
+                alerts_confirmed += 1
+                alert = AlertEvent(
+                    alert_id=str(uuid.uuid4())[:8],
+                    run_id=state["run_id"],
+                    frame_index=pkt.frame_index,
+                    clock_time=pkt.clock_time,
+                    zone=pkt.zone,
+                    severity=candidate["severity"],
+                    rule_triggered=candidate["rule_triggered"],
+                    message=candidate["message"],
+                    recommendation=candidate["recommendation"],
+                    critic_status="SKIPPED",
+                    critic_rationale="Arch 2 fast path (no Critic).",
+                )
+                alerts.append(alert.model_dump())
+                self._emit("alert_raised", alert.model_dump())
+            elif verdict["confirmed"]:
+                critic_status = "CONFIRMED"
+                frame_severity = verdict["adjusted_severity"]
+                alerts_confirmed += 1
+                alert = AlertEvent(
+                    alert_id=str(uuid.uuid4())[:8],
+                    run_id=state["run_id"],
+                    frame_index=pkt.frame_index,
+                    clock_time=pkt.clock_time,
+                    zone=pkt.zone,
+                    severity=verdict["adjusted_severity"],
+                    rule_triggered=candidate["rule_triggered"],
+                    message=candidate["message"],
+                    recommendation=candidate["recommendation"],
+                    critic_status="CONFIRMED",
+                    critic_rationale=verdict["rationale"],
+                )
+                alerts.append(alert.model_dump())
+                self._emit("alert_raised", alert.model_dump())
+            else:
+                critic_status = "SUPPRESSED"
+                frame_severity = "INFO"
+                alerts_suppressed += 1
+                alert = AlertEvent(
+                    alert_id=str(uuid.uuid4())[:8],
+                    run_id=state["run_id"],
+                    frame_index=pkt.frame_index,
+                    clock_time=pkt.clock_time,
+                    zone=pkt.zone,
+                    severity="INFO",
+                    rule_triggered=candidate["rule_triggered"],
+                    message=candidate["message"],
+                    recommendation=candidate["recommendation"],
+                    critic_status="SUPPRESSED",
+                    critic_rationale=verdict["rationale"],
+                )
+                alerts.append(alert.model_dump())
+                self._emit("alert_suppressed", alert.model_dump())
+        elif verdict is not None:
+            # Arch 3 ran Critic on a routine frame
+            critic_status = "CONFIRMED" if verdict["confirmed"] else "SUPPRESSED"
+
+        zone_pretty = pkt.zone.replace("_", " ")
+        if state["current_entities"]:
+            primary = ", ".join(state["current_entities"])
+            log_line = f"{primary.capitalize()} spotted at {zone_pretty}, {pkt.clock_time}."
+        else:
+            log_line = f"{obs.caption} ({zone_pretty}, {pkt.clock_time})."
+        if state["repeat_notes"]:
+            log_line += f" [{'; '.join(state['repeat_notes'])}]"
+
+        latency_ms = round((time.perf_counter() - state["frame_started_perf"]) * 1000.0, 2)
+        tokens_this_frame = obs.tokens_used + (verdict["tokens_used"] if verdict else 0)
+
+        entry = FrameLogEntry(
+            run_id=state["run_id"],
+            frame_index=pkt.frame_index,
+            timestamp_sec=pkt.timestamp_sec,
+            clock_time=pkt.clock_time,
+            zone=pkt.zone,
+            latitude=pkt.latitude,
+            longitude=pkt.longitude,
+            altitude_m=pkt.altitude_m,
+            gated_out=False,
+            gate_reason=state["gate_reason"],
+            caption=obs.caption,
+            activity=obs.activity,
+            objects=obs.objects,
+            entities=state["current_entities"],
+            repeat_visit_notes=state["repeat_notes"],
+            severity=frame_severity,
+            log_line=log_line,
+            latency_ms=latency_ms,
+            tokens_used=tokens_this_frame,
+            critic_status=critic_status,
+        )
+        self.qdrant.upsert_frame(entry)
+        dumped = entry.model_dump()
+        self._emit("frame_indexed", dumped)
+
+        return {
+            "cursor": state["cursor"] + 1,
+            "logs": [*state["logs"], dumped],
+            "alerts": alerts,
+            "alerts_confirmed": alerts_confirmed,
+            "alerts_suppressed": alerts_suppressed,
+        }
+
+    def _node_summarize_patrol(self, state: PatrolState) -> dict[str, Any]:
+        summary, tokens = self.llm.summarize_patrol(
+            logs=state["logs"],
+            alerts=state["alerts"],
+            entity_counts=state["entity_counts"],
+        )
+        return {
+            "summary": summary,
+            "total_tokens": state["total_tokens"] + tokens,
+        }
+
+    @traceable(name="run_patrol_pipeline")
+    def run(
+        self,
+        packets: list[FrameTelemetryPacket],
+        scenario_name: str = "custom_patrol",
+        pipeline_mode: PipelineMode | None = None,
+    ) -> PatrolRunResult:
+        """Execute the full patrol graph synchronously and persist metrics + logs."""
+        mode: PipelineMode = pipeline_mode or self.settings.pipeline_mode
+        run_id = packets[0].run_id if packets else str(uuid.uuid4())[:10]
+        started = time.perf_counter()
+
+        init_state: PatrolState = {
+            "run_id": run_id,
+            "scenario_name": scenario_name,
+            "pipeline_mode": mode,
+            "packets": [p.model_dump() for p in packets],
+            "cursor": 0,
+            "current_packet": None,
+            "gated_out": False,
+            "gate_reason": "",
+            "current_observation": None,
+            "current_entities": [],
+            "repeat_notes": [],
+            "candidate_alert": None,
+            "critic_verdict": None,
+            "last_analyzed_sec": None,
+            "entity_counts": {},
+            "zone_person_streaks": {},
+            "logs": [],
+            "alerts": [],
+            "frames_gated_out": 0,
+            "vlm_calls": 0,
+            "critic_calls": 0,
+            "total_tokens": 0,
+            "alerts_candidate": 0,
+            "alerts_confirmed": 0,
+            "alerts_suppressed": 0,
+            "frame_started_perf": started,
+            "run_started_perf": started,
+            "summary": "",
+        }
+
+        recursion_limit = max(200, len(packets) * 14 + 20)
+        final_state = self.graph.invoke(
+            init_state,
+            config={
+                "recursion_limit": recursion_limit,
+                "run_name": f"patrol_{mode}_{scenario_name}",
+                "tags": [mode, scenario_name, self.llm.provider],
+            },
+        )
+
+        total_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        total_frames = len(packets)
+        frames_analyzed = total_frames - final_state["frames_gated_out"]
+        avg_lat = round(total_ms / max(total_frames, 1), 2)
+        est_cost = round((final_state["total_tokens"] / 1_000_000.0) * 0.15, 6)
+
+        metrics = RunMetrics(
+            run_id=run_id,
+            scenario_name=scenario_name,
+            pipeline_mode=mode,
+            provider_used=self.llm.provider,
+            total_frames=total_frames,
+            frames_gated_out=final_state["frames_gated_out"],
+            frames_analyzed=frames_analyzed,
+            vlm_calls=final_state["vlm_calls"],
+            critic_calls=final_state["critic_calls"],
+            total_tokens=final_state["total_tokens"],
+            estimated_cost_usd=est_cost,
+            avg_frame_latency_ms=avg_lat,
+            total_run_ms=total_ms,
+            alerts_candidate=final_state["alerts_candidate"],
+            alerts_confirmed=final_state["alerts_confirmed"],
+            alerts_suppressed_by_critic=final_state["alerts_suppressed"],
+            summary=final_state["summary"],
+            langsmith_project=self.settings.langsmith_project if self.settings.langsmith_api_key else "",
+        )
+
+        result = PatrolRunResult(
+            metrics=metrics,
+            logs=[FrameLogEntry(**l) for l in final_state["logs"]],
+            alerts=[AlertEvent(**a) for a in final_state["alerts"]],
+            summary=final_state["summary"],
+            entity_counts=final_state["entity_counts"],
+        )
+        self.sqlite_store.save_run_result(result)
+        self._emit("patrol_complete", metrics.model_dump())
+        return result

@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+### Added
+- Implemented `src/drone_analyst/telemetry.py` with 3 built-in benchmark patrol scenarios (`standard_gate_and_garage`, `midnight_intrusion_stress`, `false_positive_noise_test`) and custom frame+telemetry normalizers.
+- Implemented `src/drone_analyst/rules.py` containing Path A Fast Reflex Gate and deterministic security/safety policy rules (`MIDNIGHT_LOITERING`, `CURFEW_PERSON_DETECTED`, `REPEAT_VEHICLE_ENTRY`, `DRONE_TELEMETRY_ANOMALY`, `PERIMETER_MOTION_CANDIDATE`).
+- Implemented `src/drone_analyst/llm.py` with LangChain structured-output VLM/Critic/Summarizer calls, LangSmith `@traceable` hooks, and deterministic offline fallback.
+- Implemented `src/drone_analyst/graphs/patrol_graph.py` with parameterized LangGraph `StateGraph` supporting `hybrid` (default), `arch2`, and `arch3` pipeline modes, Qdrant semantic entity Re-ID, Critic multi-frame verification, and SQLite/Qdrant indexing.
+- Added integration tests in `tests/test_patrol_pipeline.py` verifying repeat truck logging, midnight loitering alerts, and `arch2` vs `arch3` vs `hybrid` metric trade-offs.
+
 ## [0.3.0] - 2026-12-23
 ### Added
 - Implemented `src/drone_analyst/embeddings.py` supporting Gemini, OpenAI, and deterministic domain-aware offline embeddings.
