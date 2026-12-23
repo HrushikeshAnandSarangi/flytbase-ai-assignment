@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-23
+### Added
+- Added `DetectedObject.bbox` (`[ymin, xmin, ymax, xmax]` 0..1000) extraction in `src/drone_analyst/llm.py` and `annotate_frame_bboxes` (with OpenCV contour fallback) in `src/drone_analyst/video_ingest.py`.
+- Attached `annotated_image_b64` onto `AlertEvent` and `FrameLogEntry` across `PatrolRunner` and `SQLiteOpsStore`, and updated the Ops Dashboard (`index.html`, `app.js`) to render bounding-boxed alerted frames inside Alert Cards, in an interactive Visual Evidence gallery with lightbox zoom, and via a 1-click **Night Patrol Mixkit (00:01 Alerts)** preset.
+- Added unit tests for bounding-box rendering and alerted-frame persistence in `tests/test_video_and_qa.py`.
+
+### Fixed
+- Added `timeout=35.0, max_retries=2` to `ChatGoogleGenerativeAI` and `ChatOpenAI` in `src/drone_analyst/llm.py` to prevent hung HTTPS sockets.
+- Redacted `image_b64` from LangSmith `@traceable` inputs (`vlm_analyze_frame`, `run_patrol_pipeline`) so traces stay lightweight and avoid multipart upload timeouts.
+
 ## [0.15.1] - 2026-12-23
 ### Fixed
 - Stripped raw `image_b64` blobs from `PatrolState["packets"]` in `src/drone_analyst/graphs/patrol_graph.py` (re-attaching them only in `vision_analyze`), preventing multi-megabyte LangSmith trace bloat and timeouts on 20-frame video runs.

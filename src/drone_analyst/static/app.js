@@ -64,9 +64,54 @@ function renderRunResult(result) {
         <div class="text-slate-100 font-medium text-xs">${a.message}</div>
         <div class="text-[11px] text-cyan-300">Recommendation: ${a.recommendation}</div>
         ${a.critic_rationale ? `<div class="text-[11px] text-slate-400">Critic: ${a.critic_rationale}</div>` : ""}
+        ${a.annotated_image_b64 ? `
+          <div class="pt-1">
+            <img src="data:image/jpeg;base64,${a.annotated_image_b64}" alt="Alerted frame ${a.frame_index}"
+                 data-caption="Alert F${a.frame_index} · ${a.clock_time} · ${a.message.replace(/"/g, "&quot;")}"
+                 class="zoomable-frame w-full max-h-44 object-cover rounded border border-rose-500/50 cursor-pointer hover:opacity-90" />
+          </div>` : ""}
       </div>
     `).join("");
   }
+
+  // Visual Evidence Gallery (Alerted & Analyzed Video Frames with Bounding Boxes)
+  const evSec = $("visual-evidence-section");
+  const evGrid = $("visual-evidence-grid");
+  const framesWithImg = (result.logs || []).filter((l) => Boolean(l.annotated_image_b64));
+  if (!framesWithImg.length) {
+    evSec.classList.add("hidden");
+    evGrid.innerHTML = "";
+  } else {
+    evSec.classList.remove("hidden");
+    const alertedIdx = new Set((result.alerts || []).filter((a) => a.critic_status !== "SUPPRESSED").map((a) => a.frame_index));
+    $("evidence-count").textContent = `${framesWithImg.length} annotated frame(s) · ${alertedIdx.size} alerted`;
+    evGrid.innerHTML = framesWithImg.map((l) => {
+      const isAlert = alertedIdx.has(l.frame_index) || l.severity === "CRITICAL" || l.severity === "WATCH";
+      const objs = (l.entities || []).join(", ") || "routine scan";
+      return `
+        <div class="rounded-lg bg-slate-950 border ${isAlert ? "border-rose-500/70" : "border-slate-800"} overflow-hidden">
+          <img src="data:image/jpeg;base64,${l.annotated_image_b64}" alt="Frame ${l.frame_index}"
+               data-caption="Frame ${l.frame_index} · ${l.clock_time} · ${l.zone} · ${objs.replace(/"/g, "&quot;")}"
+               class="zoomable-frame w-full h-36 object-cover cursor-pointer hover:opacity-90" />
+          <div class="p-2 space-y-1 text-[11px]">
+            <div class="flex items-center justify-between mono text-slate-400">
+              <span>F${l.frame_index} · ${l.clock_time}</span>
+              ${isAlert ? `<span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-semibold">ALERTED</span>` : `<span class="text-slate-500">INDEXED</span>`}
+            </div>
+            <div class="text-slate-200 truncate" title="${objs}">${objs}</div>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  document.querySelectorAll(".zoomable-frame").forEach((img) => {
+    img.addEventListener("click", () => {
+      $("img-modal-src").src = img.src;
+      $("img-modal-caption").textContent = img.dataset.caption || "Annotated Frame";
+      $("img-modal").classList.remove("hidden");
+    });
+  });
 
   // Logs
   const logsEl = $("logs-list");
@@ -380,6 +425,16 @@ $("btn-compare-all").addEventListener("click", compareAllModes);
 $("btn-run-eval").addEventListener("click", runEvalAndSweep);
 $("btn-run-video").addEventListener("click", () => runVideo(false));
 $("btn-run-synthetic").addEventListener("click", () => runVideo(true));
+$("btn-run-mixkit-night").addEventListener("click", () => {
+  $("video-clock").value = "00:01";
+  $("video-zone").value = "main_gate";
+  $("video-interval").value = "1.5";
+  runVideo(true);
+});
+$("img-modal-close").addEventListener("click", () => $("img-modal").classList.add("hidden"));
+$("img-modal").addEventListener("click", (e) => {
+  if (e.target === $("img-modal")) $("img-modal").classList.add("hidden");
+});
 $("btn-run-custom").addEventListener("click", runCustomStream);
 $("btn-search").addEventListener("click", runSearch);
 $("btn-search-trucks").addEventListener("click", () => {

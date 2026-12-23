@@ -66,7 +66,8 @@ class SQLiteOpsStore:
                     log_line TEXT NOT NULL,
                     latency_ms REAL NOT NULL DEFAULT 0.0,
                     tokens_used INTEGER NOT NULL DEFAULT 0,
-                    critic_status TEXT NOT NULL DEFAULT 'SKIPPED'
+                    critic_status TEXT NOT NULL DEFAULT 'SKIPPED',
+                    annotated_image_b64 TEXT
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_frame_logs_run_time
@@ -85,7 +86,8 @@ class SQLiteOpsStore:
                     recommendation TEXT NOT NULL,
                     critic_status TEXT NOT NULL,
                     critic_rationale TEXT NOT NULL DEFAULT '',
-                    alert_latency_ms REAL NOT NULL DEFAULT 0.0
+                    alert_latency_ms REAL NOT NULL DEFAULT 0.0,
+                    annotated_image_b64 TEXT
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_alerts_run
@@ -97,6 +99,8 @@ class SQLiteOpsStore:
                 "ALTER TABLE patrol_runs ADD COLUMN entity_visits_json TEXT NOT NULL DEFAULT '{}'",
                 "ALTER TABLE alerts ADD COLUMN alert_source TEXT NOT NULL DEFAULT 'CONTEXTUAL_VISUAL'",
                 "ALTER TABLE alerts ADD COLUMN alert_latency_ms REAL NOT NULL DEFAULT 0.0",
+                "ALTER TABLE alerts ADD COLUMN annotated_image_b64 TEXT",
+                "ALTER TABLE frame_logs ADD COLUMN annotated_image_b64 TEXT",
             ):
                 try:
                     self._conn.execute(stmt)
@@ -137,8 +141,8 @@ class SQLiteOpsStore:
                         latitude, longitude, altitude_m, gated_out, gate_reason,
                         caption, activity, objects_json, entities_json,
                         repeat_visit_notes_json, severity, log_line,
-                        latency_ms, tokens_used, critic_status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        latency_ms, tokens_used, critic_status, annotated_image_b64
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         entry.run_id,
@@ -161,6 +165,7 @@ class SQLiteOpsStore:
                         entry.latency_ms,
                         entry.tokens_used,
                         entry.critic_status,
+                        entry.annotated_image_b64,
                     ),
                 )
 
@@ -170,8 +175,8 @@ class SQLiteOpsStore:
                     INSERT INTO alerts (
                         alert_id, run_id, frame_index, clock_time, zone,
                         severity, alert_source, rule_triggered, message, recommendation,
-                        critic_status, critic_rationale, alert_latency_ms
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        critic_status, critic_rationale, alert_latency_ms, annotated_image_b64
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         alert.alert_id,
@@ -187,6 +192,7 @@ class SQLiteOpsStore:
                         alert.critic_status,
                         alert.critic_rationale,
                         alert.alert_latency_ms,
+                        alert.annotated_image_b64,
                     ),
                 )
 
@@ -259,6 +265,7 @@ class SQLiteOpsStore:
                 latency_ms=fr["latency_ms"],
                 tokens_used=fr["tokens_used"],
                 critic_status=fr["critic_status"],
+                annotated_image_b64=fr["annotated_image_b64"] if "annotated_image_b64" in fr.keys() else None,
             )
             for fr in frame_rows
         ]
@@ -277,6 +284,7 @@ class SQLiteOpsStore:
                 critic_status=ar["critic_status"],
                 critic_rationale=ar["critic_rationale"],
                 alert_latency_ms=ar["alert_latency_ms"] if "alert_latency_ms" in ar.keys() else 0.0,
+                annotated_image_b64=ar["annotated_image_b64"] if "annotated_image_b64" in ar.keys() else None,
             )
             for ar in alert_rows
         ]

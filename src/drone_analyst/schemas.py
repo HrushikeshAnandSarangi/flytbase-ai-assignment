@@ -16,6 +16,10 @@ class DetectedObject(BaseModel):
     color: str = Field(default="unknown", description="Dominant color if applicable")
     make_model: str = Field(default="", description="Vehicle make/model or person descriptor")
     confidence: float = Field(default=0.9, ge=0.0, le=1.0)
+    bbox: list[int] | None = Field(
+        default=None,
+        description="Optional normalized [ymin, xmin, ymax, xmax] bounding box on a 0..1000 scale",
+    )
 
     def canonical_name(self) -> str:
         parts = [p for p in [self.color if self.color != "unknown" else "", self.make_model, self.label] if p]
@@ -98,6 +102,9 @@ class AlertEvent(BaseModel):
     critic_status: CriticStatus = "SKIPPED"
     critic_rationale: str = ""
     alert_latency_ms: float = 0.0
+    annotated_image_b64: str | None = Field(
+        default=None, description="Optional base64 JPEG frame annotated with detection bounding boxes"
+    )
 
 
 class FrameLogEntry(BaseModel):
@@ -123,6 +130,9 @@ class FrameLogEntry(BaseModel):
     latency_ms: float = 0.0
     tokens_used: int = 0
     critic_status: CriticStatus = "SKIPPED"
+    annotated_image_b64: str | None = Field(
+        default=None, description="Optional base64 JPEG frame annotated with detection bounding boxes"
+    )
 
 
 class RunMetrics(BaseModel):

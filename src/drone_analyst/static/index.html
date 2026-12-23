@@ -96,7 +96,8 @@
           <input id="video-interval" type="number" step="0.1" value="1.1" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-sm mono" />
         </div>
         <button id="btn-run-video" class="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium">Analyze Upload</button>
-        <button id="btn-run-synthetic" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-sm font-medium">Analyze Mixkit Drone Clip</button>
+        <button id="btn-run-synthetic" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-sm font-medium">Analyze Mixkit Clip (12:00)</button>
+        <button id="btn-run-mixkit-night" class="px-4 py-2 rounded-lg bg-rose-900/60 hover:bg-rose-800/70 border border-rose-500/50 text-rose-100 text-sm font-medium">Night Patrol Mixkit (00:01 Alerts)</button>
       </div>
 
       <!-- Tab 3: Custom JSON -->
@@ -197,6 +198,7 @@
               <option value="main_gate">main_gate</option>
               <option value="garage">garage</option>
               <option value="perimeter">perimeter</option>
+              <option value="plaza_intersection">plaza_intersection</option>
             </select>
           </div>
           <div class="flex items-center gap-2">
@@ -227,6 +229,18 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- Visual Evidence Strip (Bounding Boxes on Alerted & Analyzed Video Frames) -->
+    <section id="visual-evidence-section" class="card p-4 space-y-3 hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold text-white">Alerted &amp; Keyframe Visual Evidence (Bounding Boxes)</h2>
+          <p class="text-xs text-slate-400">Annotated drone keyframes with detected object bounding boxes; alerted frames are highlighted in rose. Click any frame to inspect.</p>
+        </div>
+        <span id="evidence-count" class="text-xs mono text-cyan-300">0 frames</span>
+      </div>
+      <div id="visual-evidence-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
     </section>
 
     <!-- Architecture Trade-Off Comparison Table -->
@@ -300,6 +314,17 @@
       </div>
     </section>
   </main>
+
+  <!-- Image Lightbox Modal -->
+  <div id="img-modal" class="fixed inset-0 z-50 hidden bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="max-w-4xl w-full card p-3 space-y-2">
+      <div class="flex items-center justify-between text-xs text-slate-300">
+        <span id="img-modal-caption" class="mono">Annotated Frame</span>
+        <button id="img-modal-close" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">Close</button>
+      </div>
+      <img id="img-modal-src" src="" alt="Annotated frame preview" class="w-full rounded-lg border border-slate-800" />
+    </div>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>

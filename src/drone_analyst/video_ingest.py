@@ -6,7 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from drone_analyst.schemas import FrameTelemetryPacket
+from drone_analyst.schemas import DetectedObject, FrameTelemetryPacket
 
 DEFAULT_REAL_CLIP_PATH = Path("public/scene.mp4")
 
@@ -165,3 +165,72 @@ def generate_sample_patrol_video(output_path: str | Path, fps: int = 4, duration
         writer.release()
 
     return out
+
+
+def annotate_frame_bboxes(
+    image_b64: str,
+    objects: list[DetectedObject],
+    alert_triggered: bool = False,
+    hud_label: str = "",
+) -> str:
+    """
+    Draw bounding boxes onto a base64 JPEG frame using Gemini normalized [ymin, xmin, ymax, xmax]
+    coordinates (0..1000) or lightweight OpenCV contour fallback when coordinates are absent.
+    """
+    raw = base64.b64decode(image_b64)
+    arr = np.frombuffer(raw, dtype=np.uint8)
+    frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if frame is None:
+        return image_b64
+
+    h, w = frame.shape[:2]
+    drawn = 0
+
+    for obj in objects:
+        if obj.bbox and len(obj.bbox) == 4:
+            ymin, xmin, ymax, xmax = obj.bbox
+            x1 = max(0, min(w - 1, int(xmin * w / 1000.0)))
+            y1 = max(0, min(h - 1, int(ymin * h / 1000.0)))
+            x2 = max(x1 + 2, min(w - 1, int(xmax * w / 1000.0)))
+            y2 = max(y1 + 2, min(h - 1, int(ymax * h / 1000.0)))
+
+            lbl_lower = obj.label.lower()
+            if alert_triggered:
+                color = (94, 63, 244)  # Rose alert BGR
+            elif lbl_lower in MIXKIT_PERSON_LABELS:
+                color = (129, 185, 16)  # Emerald BGR
+            else:
+                color = (246, 130, 59)  # Blue/cyan vehicle BGR
+
+            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+            tag = f"{obj.canonical_name()} {obj.confidence:.2f}"
+            (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.42, 1)
+            ty = max(th + 4, y1)
+            cv2.rectangle(frame, (x1, ty - th - 4), (min(w - 1, x1 + tw + 6), ty + 2), color, -1)
+            cv2.putText(frame, tag, (x1 + 3, ty - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1)
+            drawn += 1
+
+    # Fallback contour boxes if objects were detected without coordinates
+    if drawn == 0 and objects:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        edges = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 0), 60, 160)
+        dilated = cv2.dilate(edges, np.ones((3, 3), np.uint8), iterations=1)
+        contours, _ = cv2.findContours(dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        boxes = sorted(
+            (cv2.boundingRect(c) for c in contours),
+            key=lambda b: b[2] * b[3],
+            reverse=True,
+        )
+        color = (94, 63, 244) if alert_triggered else (246, 130, 59)
+        for idx, (bx, by, bw, bh) in enumerate([b for b in boxes if 14 <= b[2] <= w * 0.6 and 14 <= b[3] <= h * 0.6][: len(objects)]):
+            cv2.rectangle(frame, (bx, by), (bx + bw, by + bh), color, 2)
+            tag = objects[idx].canonical_name()
+            cv2.putText(frame, tag, (bx, max(12, by - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1)
+
+    if hud_label:
+        bar_color = (60, 30, 180) if alert_triggered else (20, 28, 40)
+        cv2.rectangle(frame, (0, 0), (w, 22), bar_color, -1)
+        cv2.putText(frame, hud_label[:90], (8, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+
+    ok_jpg, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+    return base64.b64encode(buf.tobytes()).decode("ascii") if ok_jpg else image_b64

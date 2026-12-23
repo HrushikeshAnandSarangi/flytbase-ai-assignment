@@ -26,6 +26,7 @@ from drone_analyst.schemas import (
 )
 from drone_analyst.storage.qdrant_store import QdrantFrameIndex
 from drone_analyst.storage.sqlite_store import SQLiteOpsStore
+from drone_analyst.video_ingest import annotate_frame_bboxes
 
 
 class PatrolState(TypedDict):
@@ -176,6 +177,17 @@ class PatrolRunner:
 
         alerts = list(state["alerts"])
         latency_ms = round((time.perf_counter() - state["frame_started_perf"]) * 1000.0, 2)
+        raw_img = pkt.image_b64 or self._frame_images.get(pkt.frame_index)
+        annotated_img = (
+            annotate_frame_bboxes(
+                raw_img,
+                [],
+                alert_triggered=True,
+                hud_label=f"SAFETY ALERT | {pkt.clock_time} | {pkt.zone}",
+            )
+            if raw_img
+            else None
+        )
         for sd in safety_dicts:
             alert = AlertEvent(
                 alert_id=str(uuid.uuid4())[:8],
@@ -191,6 +203,7 @@ class PatrolRunner:
                 critic_status="SKIPPED",
                 critic_rationale="Deterministic telemetry safety bypass (Critic skipped).",
                 alert_latency_ms=latency_ms,
+                annotated_image_b64=annotated_img,
             )
             dumped = alert.model_dump()
             alerts.append(dumped)
@@ -444,6 +457,19 @@ class PatrolRunner:
         critic_status = "SKIPPED"
         frame_elapsed_ms = round((time.perf_counter() - state["frame_started_perf"]) * 1000.0, 2)
 
+        raw_img = pkt.image_b64 or self._frame_images.get(pkt.frame_index)
+        is_visual_alert = candidate is not None and (verdict is None or verdict["confirmed"])
+        annotated_img = (
+            annotate_frame_bboxes(
+                raw_img,
+                obs.objects,
+                alert_triggered=(is_visual_alert or state["safety_fired_current"]),
+                hud_label=f"F{pkt.frame_index} | {pkt.clock_time} | {pkt.zone} | {candidate['rule_triggered'] if is_visual_alert else 'SCAN'}",
+            )
+            if raw_img
+            else None
+        )
+
         if candidate is not None:
             if verdict is None:
                 critic_status = "SKIPPED"
@@ -463,6 +489,7 @@ class PatrolRunner:
                     critic_status="SKIPPED",
                     critic_rationale="Arch 2 fast path (no Critic).",
                     alert_latency_ms=frame_elapsed_ms,
+                    annotated_image_b64=annotated_img,
                 )
                 alerts.append(alert.model_dump())
                 self._emit("alert_raised", alert.model_dump())
@@ -484,6 +511,7 @@ class PatrolRunner:
                     critic_status="CONFIRMED",
                     critic_rationale=verdict["rationale"],
                     alert_latency_ms=frame_elapsed_ms,
+                    annotated_image_b64=annotated_img,
                 )
                 alerts.append(alert.model_dump())
                 self._emit("alert_raised", alert.model_dump())
@@ -506,6 +534,7 @@ class PatrolRunner:
                     critic_status="SUPPRESSED",
                     critic_rationale=verdict["rationale"],
                     alert_latency_ms=frame_elapsed_ms,
+                    annotated_image_b64=annotated_img,
                 )
                 alerts.append(alert.model_dump())
                 self._emit("alert_suppressed", alert.model_dump())
@@ -547,6 +576,7 @@ class PatrolRunner:
             latency_ms=frame_elapsed_ms,
             tokens_used=tokens_this_frame,
             critic_status=critic_status,
+            annotated_image_b64=annotated_img,
         )
         self.qdrant.upsert_frame(entry)
         dumped = entry.model_dump()
@@ -571,7 +601,16 @@ class PatrolRunner:
             "total_tokens": state["total_tokens"] + tokens,
         }
 
-    @traceable(name="run_patrol_pipeline")
+    @traceable(
+        name="run_patrol_pipeline",
+        process_inputs=lambda inputs: {
+            **inputs,
+            "packets": [
+                (p.model_copy(update={"image_b64": "<omitted_from_trace>"}) if getattr(p, "image_b64", None) else p)
+                for p in (inputs.get("packets") or [])
+            ],
+        },
+    )
     def run(
         self,
         packets: list[FrameTelemetryPacket],

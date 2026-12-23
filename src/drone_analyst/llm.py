@@ -176,6 +176,8 @@ class AnalystLLMService:
             return ChatGoogleGenerativeAI(
                 model=self.settings.gemini_model,
                 google_api_key=self.settings.google_api_key,
+                timeout=35.0,
+                max_retries=2,
             )
         if provider == "openai" and self.settings.openai_api_key:
             from langchain_openai import ChatOpenAI
@@ -184,6 +186,8 @@ class AnalystLLMService:
                 model=self.settings.openai_model,
                 api_key=self.settings.openai_api_key,
                 temperature=0.1,
+                timeout=35.0,
+                max_retries=2,
             )
         return None
 
@@ -191,7 +195,17 @@ class AnalystLLMService:
     def chat_model(self):
         return self._chat_model
 
-    @traceable(name="vlm_analyze_frame")
+    @traceable(
+        name="vlm_analyze_frame",
+        process_inputs=lambda inputs: {
+            **inputs,
+            "packet": (
+                inputs["packet"].model_copy(update={"image_b64": "<omitted_from_trace>"})
+                if hasattr(inputs.get("packet"), "model_copy") and getattr(inputs.get("packet"), "image_b64", None)
+                else inputs.get("packet")
+            ),
+        },
+    )
     def analyze_frame(self, packet: FrameTelemetryPacket) -> VisionObservation:
         """Analyze a drone frame + telemetry packet using LangChain structured output."""
         if self._chat_model is None:
@@ -204,6 +218,11 @@ class AnalystLLMService:
         )
         if packet.simulated_description:
             prompt_text += f"Simulated frame sensor observation: {packet.simulated_description}\n"
+        if packet.image_b64:
+            prompt_text += (
+                "For each visible object, include normalized bounding box coordinates "
+                "`bbox: [ymin, xmin, ymax, xmax]` on a 0..1000 scale when visually locatable. "
+            )
         prompt_text += (
             "Extract all visible objects (use canonical singular labels such as 'person', 'car', 'truck', "
             "'van', 'motorcycle', 'bicycle', 'animal' with color and make_model when visible; in overhead "
