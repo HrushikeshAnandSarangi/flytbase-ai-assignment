@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-23
+### Updated
+- Rewrote `REPORT.md` to incorporate all review improvements: full architecture names only, zero internal references, upfront key findings, post-fix cross-vehicle Re-ID recovery verification, real 20-frame Mixkit object accuracy & hallucination metrics, statistical variance disclosure, concrete daily/worker scalability math, candid AI-assisted process notes, screenshot placeholders, and compact Appendix.
+- Updated `BENCHMARKS.md` with the Mixkit `public/scene.mp4` live evaluation numbers, cross-vehicle Re-ID recovery result, and offline baseline clarification.
+
 ## [0.16.0] - 2026-12-23
 ### Added
 - Added `DetectedObject.bbox` (`[ymin, xmin, ymax, xmax]` 0..1000) extraction in `src/drone_analyst/llm.py` and `annotate_frame_bboxes` (with OpenCV contour fallback) in `src/drone_analyst/video_ingest.py`.
