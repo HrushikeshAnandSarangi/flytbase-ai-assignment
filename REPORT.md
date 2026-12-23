@@ -106,8 +106,35 @@ Unlike the earlier synthetic OpenCV test clip, the primary video benchmark uses 
 
 ---
 
-## 5. Scalability & Production Architecture (Back-of-the-Envelope)
+## 5. Assumptions & Tool Choices
 
+### Key Assumptions
+* **Property & Curfew Model:** A single docked drone patrols named zones (`main_gate`, `garage`, `perimeter`, `plaza_intersection`) on a fixed property, with curfew hours defined as `22:00`–`05:00` local time.
+* **Dataset Strategy:** Because 24-hour proprietary dock footage was unavailable, testing combined multi-zone simulated telemetry-and-frame scenarios (covering negative controls, repeat visits, stationary loiterers, and hardware faults) with a real 22.65-second overhead Mixkit aerial clip.
+* **Hosting Envelope:** Target deployment runs inside a **512 MB RAM** cloud container with an ephemeral local disk and 15-minute inactivity sleep, requiring API-based vision/embeddings and externalized vector storage.
+
+### Tool Choices
+
+| Layer | Chosen Tool | Rationale Over Alternatives |
+| :--- | :--- | :--- |
+| **Web & UI Runtime** | **Python + FastAPI + Uvicorn + Vanilla Tailwind/JS** | Native LangChain/LangGraph/LangSmith support at ~140–180 MB RAM (fits 512 MB). Chosen over Streamlit (~250 MB RAM, awkward SSE streaming) and Rust (low RAM, but lacks native LangGraph/LangSmith SDKs for 48-hour delivery). |
+| **Agent Orchestration** | **LangGraph + LangChain** | Supports cyclic per-frame state (`entity_visits`, `zone_person_streaks`), conditional Critic routing, and tool-calling ReAct Q&A cleanly compared to stateless linear chains. |
+| **Vision & Embeddings** | **Gemini 3.5 Flash Lite + Gemini Embedding 001 (3,072-dim)** | Provides multimodal bounding-box/object extraction, Critic verification, summarization, and embeddings under one key without exceeding 512 MB RAM (local CLIP/BLIP PyTorch weights OOM on 512 MB). |
+| **Vector & Relational Index** | **Qdrant Cloud + SQLite** *(with in-memory Qdrant fallback)* | Qdrant Cloud uses 0 MB container RAM, persists across container restarts, and runs combined semantic + payload-filtered search (`zone`, `time`, `object_labels`). SQLite tracks structured audit logs and run metrics. |
+| **Observability** | **LangSmith** | Captures trace waterfalls, per-node token usage, and latencies across all three architectures. |
+
+---
+
+## 6. Testing & Validation
+
+* **28 Automated Tests:** Verified configuration resolution, Pydantic schemas, deterministic telemetry safety rules (`LOW_BATTERY`, `SIGNAL_LOSS`, `ALTITUDE_BREACH`, `GEOFENCE_BREACH`), State-Aware Reflex Gate 3-second active-zone sampling, SQLite migrations, Qdrant time/object/semantic filtering and cross-vehicle Re-ID, OpenCV video/bounding-box annotation, tool-calling Q&A, Server-Sent Events streaming, corrupt video error handling (`400`), and automatic degraded-mode Qdrant fallback.
+* **6 Labeled Ground-Truth Scenarios:** Evaluated stationary midnight loitering, repeat vehicle entry across phrasing drift, daytime delivery negative control (`0` false alerts), mid-patrol telemetry safety emergencies (`<3 ms` bypass), single-frame midnight shadow trap, and 20 hand-labeled frames from the real Mixkit overhead clip.
+
+---
+
+## 7. Scalability & Limitations of the Current Architecture
+
+### Back-of-the-Envelope Scalability
 Using our measured live numbers (`~544` tokens per analyzed frame for VLM only; `~735` tokens/frame with Conditional Critic; `65%` frames gated out on the 20-frame Mixkit clip):
 * **Daily Token & Cost Estimate per Dock (1 keyframe every 3s = `28,800` candidate frames/day):**
   * *Without Reflex Gate (Event-Driven VLM only):* `28,800 × 544` = **`15.67M` tokens/day** (~**\$2.35/day** or **\$70.50/month per dock** at `\$0.15/1M` tokens). With full per-frame Critic (`~787` tokens/frame): **`22.67M` tokens/day** (~**\$3.40/day**).
@@ -115,14 +142,21 @@ Using our measured live numbers (`~544` tokens per analyzed frame for VLM only; 
 * **Worker Concurrency:** At our observed `~5.6s` average live VLM latency per triggered frame and `35%` pass-through (`1` VLM call every `~8.6s` effective per dock), a single async Python worker node (`~180 MB` RAM, `20` concurrent async I/O slots) handles **`~25–35` docked drones concurrently** while keeping deterministic safety alerts at `<3 ms`.
 * **Production Evolution:** Deploy the State-Aware Reflex Gate and Safety Bypass on the drone dock edge (untested hardware intent), replace the single-process async queue with per-dock **Redis Streams / Kafka** topics, shard Qdrant collections by `property_id`, and archive raw video to object storage with TTL policies while keeping keyframes hot.
 
+### Limitations of the Current Architecture
+1. **Small-Object Recall at High Altitude (`42.9%` pedestrian rate):** Single-pass VLM inference on full-frame overhead shots misses small pedestrians near trees/fountains; production deployments need tiled high-res crops or a lightweight edge person detector.
+2. **Sequential Per-Frame Loop:** Frames within a patrol execute sequentially (`~5.6s` per VLM call), making long un-gated multi-minute clips slow compared to parallel worker queues.
+3. **Global Camera Motion Inflates Pixel Deltas:** Drone panning across the Mixkit clip produced `~0.038–0.041` whole-frame deltas even on routine traffic; optical-flow stabilization is needed when the drone is translating rather than hovering.
+4. **Ephemeral Relational History on Free Hosting:** While Qdrant Cloud persists indexed vectors across container restarts, local SQLite logs and in-memory queue state reset when free-tier containers rebuild (requiring a managed Postgres store in production).
+5. **Text-Driven Re-Identification Limits:** Cross-vehicle Re-ID matches descriptions and colors (`"blue Ford F150"` vs. `"dark blue pickup"`), which cannot distinguish two identical-looking vehicles without license-plate OCR or visual appearance embeddings.
+
 ---
 
-## 6. AI Tool Usage, Learnings & Honest Process Notes
+## 8. AI Tool Usage, Learnings & Honest Process Notes
 
 * **How Work Was Directed:** I chose to build all three selectable architectures behind one runtime flag so we could compare accuracy vs. token cost empirically rather than guessing. I also enforced continuous changelog updates and per-feature git commits.
 * **What AI-Assisted Review & User Iteration Changed:**
   * An AI-assisted architecture review caught two design flaws before final testing: (1) a pure pixel-delta gate drops a stationary midnight loiterer after initial entry, and (2) sending hardware failures through a visual Critic delays emergency safety alerts. I approved adding the 3-second active-zone state sampler with timestamp dwell math and the pre-gate Telemetry Safety Bypass.
-  * When I inspected the early live runs, I directed three further changes: replacing the synthetic test clip with real overhead Mixkit footage (`public/scene.mp4`), fixing the cross-vehicle label filter (`pickup` vs. `truck`) that caused the `0.667` recall drop, and adding bounding-box overlays onto alerted video frames in the dashboard.
+  * When I inspected the early live runs, I directed three further changes: replacing the synthetic test clip with real overhead Mixkit footage, fixing the cross-vehicle label filter (`pickup` vs. `truck`) that caused the `0.667` recall drop, and adding bounding-box overlays onto alerted video frames in the dashboard.
 * **Live API Bugs Uncovered & Fixed:** Live end-to-end runs exposed retired Gemini model names (`gemini-2.0-flash`, `gemini-2.5-flash`, `text-embedding-004` returning `404`), a `768` vs. `3,072` Qdrant vector dimension mismatch on `gemini-embedding-001`, Gemini 3.x returning structured content-block lists instead of plain strings, `0.6935` cosine similarity missing the initial `0.72` Re-ID threshold (retuned to `0.60`), and `16 MB` LangSmith multipart timeouts from raw base64 images inside state snapshots (resolved by redacting images from trace payloads and adding `35s` request timeouts).
 * **Tools Learned:** LangGraph stateful cyclic workflows, Qdrant hybrid vector+payload indexing, and LangSmith trace inspection.
 

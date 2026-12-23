@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-23
+### Added
+- Added dedicated **Assumptions**, **Tool Choices**, **Testing & Validation**, and **Limitations of the Current Architecture** sections to `REPORT.md`.
+
 ## [0.16.1] - 2026-12-23
 ### Updated
 - Rewrote `REPORT.md` to incorporate all review improvements: full architecture names only, zero internal references, upfront key findings, post-fix cross-vehicle Re-ID recovery verification, real 20-frame Mixkit object accuracy & hallucination metrics, statistical variance disclosure, concrete daily/worker scalability math, candid AI-assisted process notes, screenshot placeholders, and compact Appendix.
