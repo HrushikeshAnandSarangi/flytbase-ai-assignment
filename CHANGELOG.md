@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+### Added
+- Integrated the real overhead Mixkit aerial clip `public/scene.mp4` (`1280x720`, `22.65s`) as the default video asset in `src/drone_analyst/video_ingest.py`, `src/drone_analyst/app.py`, `Dockerfile`, and the Ops Dashboard UI.
+- Added 20-frame hand-labeled Mixkit object-label accuracy (`vehicle_detection_rate`, `person_detection_rate`, `object_label_accuracy`) and out-of-taxonomy `hallucinated_objects` scoring to `evaluate_labeled_suite` in `src/drone_analyst/benchmark.py`.
+
+### Fixed
+- Expanded vehicle Re-ID matching in `src/drone_analyst/storage/qdrant_store.py`, `src/drone_analyst/graphs/patrol_graph.py`, and `src/drone_analyst/rules.py` to match across all vehicle labels (`truck`, `pickup`, `van`, `car`, `suv`, `sedan`, `vehicle`) instead of strict single-label equality.
+
 ## [0.14.0] - 2026-12-23
 ### Added
 - Created standalone engineering report `REPORT.md` following all FlytBase assignment requirements, using full architecture names, metric-wise live and offline trade-offs, testing results, AI-tooling process, and scalability roadmap.

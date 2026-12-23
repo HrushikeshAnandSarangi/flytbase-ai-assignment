@@ -117,6 +117,7 @@ class QdrantFrameIndex:
         run_id: str | None = None,
         zone: str | None = None,
         object_label: str | None = None,
+        object_labels: list[str] | None = None,
         start_sec: float | None = None,
         end_sec: float | None = None,
         severity: str | None = None,
@@ -127,7 +128,14 @@ class QdrantFrameIndex:
             must.append(models.FieldCondition(key="run_id", match=models.MatchValue(value=run_id)))
         if zone:
             must.append(models.FieldCondition(key="zone", match=models.MatchValue(value=zone)))
-        if object_label:
+        if object_labels:
+            must.append(
+                models.FieldCondition(
+                    key="object_labels",
+                    match=models.MatchAny(any=[lbl.lower() for lbl in object_labels]),
+                )
+            )
+        elif object_label:
             must.append(
                 models.FieldCondition(
                     key="object_labels",
@@ -204,11 +212,16 @@ class QdrantFrameIndex:
         entity_text: str,
         run_id: str,
         object_label: str | None = None,
-        score_threshold: float = 0.72,
+        object_labels: list[str] | None = None,
+        score_threshold: float = 0.62,
         limit: int = 5,
     ) -> list[dict[str, Any]]:
         """Find prior frames in the same run matching an entity description (semantic Re-ID)."""
-        q_filter = self._build_filter(run_id=run_id, object_label=object_label)
+        q_filter = self._build_filter(
+            run_id=run_id,
+            object_label=object_label,
+            object_labels=object_labels,
+        )
         vec = self.embedder.embed_text(entity_text)
         resp = self.client.query_points(
             collection_name=self.collection_name,

@@ -239,18 +239,18 @@ async function runEvalAndSweep() {
   setBanner("6-scenario evaluation and threshold sweep complete.");
 }
 
-async function runVideo(useSynthetic) {
+async function runVideo(useDefaultScene) {
   const fd = new FormData();
   fd.append("pipeline_mode", currentMode);
-  fd.append("zone", $("video-zone").value || "main_gate");
-  fd.append("start_clock", $("video-clock").value || "00:00");
-  fd.append("sample_interval_sec", $("video-interval").value || "1.0");
-  fd.append("use_synthetic_sample", useSynthetic ? "true" : "false");
+  fd.append("zone", $("video-zone").value || "plaza_intersection");
+  fd.append("start_clock", $("video-clock").value || "12:00");
+  fd.append("sample_interval_sec", $("video-interval").value || "1.1");
+  fd.append("use_default_scene", useDefaultScene ? "true" : "false");
   const fileInput = $("video-file");
-  if (!useSynthetic && fileInput.files.length) {
+  if (!useDefaultScene && fileInput.files.length) {
     fd.append("file", fileInput.files[0]);
   }
-  setBanner(useSynthetic ? "Generating & analyzing synthetic patrol MP4..." : "Extracting keyframes & analyzing uploaded video...");
+  setBanner(useDefaultScene ? "Analyzing Mixkit overhead drone clip (public/scene.mp4)..." : "Extracting keyframes & analyzing uploaded video...");
   const resp = await fetch("/api/patrol/video", { method: "POST", body: fd });
   if (!resp.ok) {
     setBanner(`Video error: ${await resp.text()}`);

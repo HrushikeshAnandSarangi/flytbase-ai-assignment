@@ -205,7 +205,9 @@ class AnalystLLMService:
         if packet.simulated_description:
             prompt_text += f"Simulated frame sensor observation: {packet.simulated_description}\n"
         prompt_text += (
-            "Extract all visible objects (vehicle type/color/make_model, person, animal), "
+            "Extract all visible objects (use canonical singular labels such as 'person', 'car', 'truck', "
+            "'van', 'motorcycle', 'bicycle', 'animal' with color and make_model when visible; in overhead "
+            "aerial frames inspect streets, crosswalks, and plazas carefully for both vehicles and pedestrians), "
             "concise activity, natural-language caption, and any risk cues."
         )
 

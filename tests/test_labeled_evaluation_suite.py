@@ -111,6 +111,8 @@ def test_evaluate_suite_and_threshold_sweep_and_api_endpoints(tmp_path):
     assert eval_report["modes"]["hybrid"]["precision"] >= eval_report["modes"]["arch2"]["precision"]
     assert eval_report["modes"]["hybrid"]["false_positive_rate"] <= eval_report["modes"]["arch2"]["false_positive_rate"]
     assert eval_report["modes"]["hybrid"]["recall_at_5"] == 1.0
+    assert "object_label_accuracy" in eval_report["modes"]["hybrid"]
+    assert "hallucinated_objects" in eval_report["modes"]["hybrid"]
     assert eval_report["modes"]["hybrid"]["total_tokens"] < eval_report["modes"]["arch3"]["total_tokens"]
 
     sweep_rows = sweep_gate_thresholds(settings, llm, qdrant, sqlite_store)

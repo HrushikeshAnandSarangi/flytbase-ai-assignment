@@ -70,6 +70,15 @@ def _normalize_entity_key(obj: DetectedObject) -> str:
     return obj.canonical_name().lower()
 
 
+_VEHICLE_LABELS = ("truck", "pickup", "pickup truck", "van", "car", "suv", "sedan", "vehicle")
+
+
+def _is_vehicle_object(obj: DetectedObject) -> bool:
+    lbl = obj.label.lower()
+    canon = obj.canonical_name().lower()
+    return any(v in lbl or v in canon for v in (*_VEHICLE_LABELS, "f150", "ford"))
+
+
 class PatrolRunner:
     """Compiles and executes the multi-mode LangGraph Patrol Pipeline."""
 
@@ -294,20 +303,21 @@ class PatrolRunner:
             if obj.label.lower() == "person":
                 has_person = True
 
-            if key not in entity_visits and obj.label.lower() in ("truck", "van", "car"):
+            if key not in entity_visits and _is_vehicle_object(obj):
                 matches = self.qdrant.find_similar_entities(
                     entity_text=f"{canonical} entering {pkt.zone}",
                     run_id=state["run_id"],
-                    object_label=obj.label.lower(),
-                    score_threshold=0.62,
-                    limit=3,
+                    object_labels=list(_VEHICLE_LABELS),
+                    score_threshold=0.60,
+                    limit=5,
                 )
                 if matches:
-                    prior_entities = matches[0].get("entities") or []
-                    if prior_entities:
-                        candidate_key = prior_entities[0].lower()
-                        if candidate_key in entity_visits:
-                            key = candidate_key
+                    for m in matches:
+                        prior_entities = m.get("entities") or []
+                        matched = next((pe.lower() for pe in prior_entities if pe.lower() in entity_visits), None)
+                        if matched:
+                            key = matched
+                            break
 
             resolved_keys_this_frame.add(key)
             existing = entity_visits.get(key)

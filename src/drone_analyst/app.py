@@ -31,7 +31,11 @@ from drone_analyst.telemetry import (
     build_packets_from_scenario,
     list_builtin_scenarios,
 )
-from drone_analyst.video_ingest import extract_video_packets, generate_sample_patrol_video
+from drone_analyst.video_ingest import (
+    DEFAULT_REAL_CLIP_PATH,
+    extract_video_packets,
+    generate_sample_patrol_video,
+)
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -205,26 +209,30 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     @app.post("/api/patrol/video", response_model=PatrolRunResult)
     async def api_run_video(
         file: UploadFile | None = File(default=None),
+        use_default_scene: bool = Form(default=False),
         use_synthetic_sample: bool = Form(default=False),
         pipeline_mode: PipelineMode = Form(default="hybrid"),
-        sample_interval_sec: float = Form(default=1.0),
-        zone: str = Form(default="main_gate"),
-        start_clock: str = Form(default="00:00"),
+        sample_interval_sec: float = Form(default=1.1),
+        zone: str = Form(default="plaza_intersection"),
+        start_clock: str = Form(default="12:00"),
         provider_override: str | None = Form(default=None),
     ):
-        """Process an uploaded MP4/MOV/AVI video or generate & analyze a synthetic patrol MP4."""
+        """Process an uploaded MP4/MOV/AVI video or analyze the bundled Mixkit aerial clip (public/scene.mp4)."""
         svc = get_services()
         run_id = f"vid-{pipeline_mode}-{uuid.uuid4().hex[:6]}"
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            if use_synthetic_sample or file is None:
-                vid_path = generate_sample_patrol_video(Path(tmpdir) / "synthetic_patrol.mp4")
-                sname = "synthetic_patrol_mp4"
-            else:
+            if file is not None:
                 suffix = Path(file.filename or "upload.mp4").suffix or ".mp4"
                 vid_path = Path(tmpdir) / f"upload{suffix}"
                 vid_path.write_bytes(await file.read())
                 sname = file.filename or "uploaded_video"
+            elif (use_default_scene or not use_synthetic_sample) and DEFAULT_REAL_CLIP_PATH.exists():
+                vid_path = DEFAULT_REAL_CLIP_PATH
+                sname = "mixkit_aerial_scene"
+            else:
+                vid_path = generate_sample_patrol_video(Path(tmpdir) / "synthetic_patrol.mp4")
+                sname = "synthetic_patrol_mp4"
 
             try:
                 packets = extract_video_packets(
@@ -234,6 +242,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     max_frames=20,
                     zone=zone,
                     start_clock=start_clock,
+                    altitude_m=45.0 if sname == "mixkit_aerial_scene" else 16.0,
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -8,6 +8,34 @@ import numpy as np
 
 from drone_analyst.schemas import FrameTelemetryPacket
 
+DEFAULT_REAL_CLIP_PATH = Path("public/scene.mp4")
+
+MIXKIT_ALLOWED_LABELS = frozenset(
+    {
+        "car",
+        "truck",
+        "pickup",
+        "pickup truck",
+        "van",
+        "suv",
+        "sedan",
+        "vehicle",
+        "person",
+        "pedestrian",
+        "motorcycle",
+        "motorbike",
+        "scooter",
+        "bicycle",
+        "bus",
+    }
+)
+
+MIXKIT_VEHICLE_LABELS = frozenset(
+    {"car", "truck", "pickup", "pickup truck", "van", "suv", "sedan", "vehicle", "bus"}
+)
+
+MIXKIT_PERSON_LABELS = frozenset({"person", "pedestrian"})
+
 
 def _format_clock(start_hour: int, start_min: int, offset_sec: float) -> str:
     total_mins = (start_hour * 60 + start_min + int(offset_sec // 60)) % (24 * 60)
@@ -25,7 +53,7 @@ def extract_video_packets(
     zone: str = "main_gate",
     start_clock: str = "00:00",
     altitude_m: float = 16.0,
-    max_width: int = 640,
+    max_width: int = 960,
 ) -> list[FrameTelemetryPacket]:
     """
     Sample frames from a video file at `sample_interval_sec`, compute normalized
@@ -72,7 +100,7 @@ def extract_video_packets(
                     motion_score = round(float(np.mean(diff) / 255.0), 4)
                 prev_gray = gray_blur
 
-                ok_jpg, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+                ok_jpg, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
                 img_b64 = base64.b64encode(buf.tobytes()).decode("ascii") if ok_jpg else None
 
                 t_sec = round(raw_idx / fps, 2)

@@ -13,7 +13,14 @@ from drone_analyst.llm import AnalystLLMService
 from drone_analyst.storage.qdrant_store import QdrantFrameIndex
 from drone_analyst.storage.sqlite_store import SQLiteOpsStore
 from drone_analyst.telemetry import BUILTIN_SCENARIOS, build_packets_from_scenario
-from drone_analyst.video_ingest import extract_video_packets, generate_sample_patrol_video
+from drone_analyst.video_ingest import (
+    DEFAULT_REAL_CLIP_PATH,
+    MIXKIT_ALLOWED_LABELS,
+    MIXKIT_PERSON_LABELS,
+    MIXKIT_VEHICLE_LABELS,
+    extract_video_packets,
+    generate_sample_patrol_video,
+)
 
 LABELED_SCENARIO_IDS = [
     "stationary_midnight_loiterer",
@@ -115,6 +122,52 @@ def _score_scenario_run(
     }
 
 
+def _score_mixkit_video_run(clip_res) -> dict[str, Any]:
+    """
+    Score object-label accuracy and out-of-taxonomy hallucinated objects against
+    the 20 hand-labeled frames of public/scene.mp4 (overhead intersection + plaza
+    with vehicles and pedestrians present across all frames).
+    """
+    analyzed = [l for l in clip_res.logs if not l.gated_out]
+    if not analyzed:
+        return {
+            "frames_analyzed": 0,
+            "frames_gated_out": clip_res.metrics.frames_gated_out,
+            "vehicle_detection_rate": 0.0,
+            "person_detection_rate": 0.0,
+            "object_label_accuracy": 0.0,
+            "hallucinated_objects": 0,
+        }
+
+    vehicle_hits = 0
+    person_hits = 0
+    hallucinated = 0
+
+    for entry in analyzed:
+        labels = {o.label.strip().lower() for o in entry.objects if o.label}
+        if labels & MIXKIT_VEHICLE_LABELS:
+            vehicle_hits += 1
+        if labels & MIXKIT_PERSON_LABELS:
+            person_hits += 1
+        for o in entry.objects:
+            lbl = o.label.strip().lower()
+            if lbl and lbl not in MIXKIT_ALLOWED_LABELS:
+                hallucinated += 1
+
+    n = len(analyzed)
+    veh_rate = round(vehicle_hits / n, 3)
+    per_rate = round(person_hits / n, 3)
+    obj_acc = round((vehicle_hits + person_hits) / (2 * n), 3)
+    return {
+        "frames_analyzed": n,
+        "frames_gated_out": clip_res.metrics.frames_gated_out,
+        "vehicle_detection_rate": veh_rate,
+        "person_detection_rate": per_rate,
+        "object_label_accuracy": obj_acc,
+        "hallucinated_objects": hallucinated,
+    }
+
+
 def evaluate_labeled_suite(
     settings: Settings,
     llm: AnalystLLMService,
@@ -123,14 +176,20 @@ def evaluate_labeled_suite(
     modes: tuple[PipelineMode, ...] = ("arch2", "arch3", "hybrid"),
 ) -> dict[str, Any]:
     """
-    Evaluate Precision, Recall, False-Positive Rate, Alert Latency, Recall@5, and Token/Cost
-    across all 5 labeled scenarios + 1 hand-labeled synthetic MP4 clip.
+    Evaluate Precision, Recall, False-Positive Rate, Alert Latency, Recall@5, Object-Label Accuracy,
+    Hallucinations, and Token/Cost across all 5 labeled scenarios + 20-frame real Mixkit aerial clip.
     """
     runner = PatrolRunner(settings, llm, qdrant, sqlite_store)
     report: dict[str, Any] = {"modes": {}, "scenarios": {}}
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        clip_path = generate_sample_patrol_video(Path(tmpdir) / "hand_labeled_clip.mp4", fps=4, duration_sec=6)
+        use_real_clip = DEFAULT_REAL_CLIP_PATH.exists()
+        clip_path = (
+            DEFAULT_REAL_CLIP_PATH
+            if use_real_clip
+            else generate_sample_patrol_video(Path(tmpdir) / "fallback_synthetic.mp4", fps=4, duration_sec=6)
+        )
+        clip_scenario_name = "real_mixkit_aerial_clip" if use_real_clip else "synthetic_fallback_clip"
 
         for mode in modes:
             total_tp = 0
@@ -166,34 +225,34 @@ def evaluate_labeled_suite(
                     recalls_at_k.append(sc["recall_at_k"])
                 per_scenario[sid] = sc
 
-            # Scenario #6: Hand-labeled real MP4 clip (OpenCV motion delta + Qdrant search)
-            clip_run_id = f"eval-{mode}-clip-{uuid.uuid4().hex[:4]}"
+            # Scenario #6: 20-frame real Mixkit aerial clip (public/scene.mp4)
+            clip_run_id = f"eval-{mode}-mixkit-{uuid.uuid4().hex[:4]}"
             clip_packets = extract_video_packets(
                 clip_path,
                 run_id=clip_run_id,
-                sample_interval_sec=1.0,
-                max_frames=10,
-                zone="main_gate",
-                start_clock="00:00",
+                sample_interval_sec=1.1,
+                max_frames=20,
+                zone="plaza_intersection",
+                start_clock="12:00",
+                altitude_m=45.0,
             )
-            clip_res = runner.run(clip_packets, scenario_name="hand_labeled_real_clip", pipeline_mode=mode)
-            clip_hits = qdrant.search_frames(query="main_gate", run_id=clip_run_id, limit=5)
+            clip_res = runner.run(clip_packets, scenario_name=clip_scenario_name, pipeline_mode=mode)
+            clip_hits = qdrant.search_frames(query="vehicles at intersection", run_id=clip_run_id, limit=5)
             clip_recall = 1.0 if clip_hits else 0.0
             recalls_at_k.append(clip_recall)
+            clip_quality = _score_mixkit_video_run(clip_res)
+            clip_quality["recall_at_k"] = clip_recall
+
             total_tokens += clip_res.metrics.total_tokens
             total_vlm += clip_res.metrics.vlm_calls
             total_critic += clip_res.metrics.critic_calls
             total_gated += clip_res.metrics.frames_gated_out
             total_frames += clip_res.metrics.total_frames
-            per_scenario["hand_labeled_real_clip"] = {
-                "frames_analyzed": clip_res.metrics.frames_analyzed,
-                "frames_gated_out": clip_res.metrics.frames_gated_out,
-                "recall_at_k": clip_recall,
-            }
+            per_scenario[clip_scenario_name] = clip_quality
 
             precision = round(total_tp / max(total_tp + total_fp, 1), 3)
             recall = round(total_tp / max(total_tp + total_fn, 1), 3)
-            neg_denom = max(total_fp + 2, 1)  # 2 negative-control scenarios
+            neg_denom = max(total_fp + 2, 1)
             fp_rate = round(total_fp / neg_denom, 3)
 
             report["modes"][mode] = {
@@ -202,6 +261,8 @@ def evaluate_labeled_suite(
                 "false_positive_rate": fp_rate,
                 "avg_alert_latency_ms": round(sum(latencies) / len(latencies), 2) if latencies else 0.0,
                 "recall_at_5": round(sum(recalls_at_k) / len(recalls_at_k), 3) if recalls_at_k else 1.0,
+                "object_label_accuracy": clip_quality["object_label_accuracy"],
+                "hallucinated_objects": clip_quality["hallucinated_objects"],
                 "vlm_calls": total_vlm,
                 "critic_calls": total_critic,
                 "frames_gated_out": total_gated,
@@ -222,17 +283,21 @@ def sweep_gate_thresholds(
 ) -> list[dict[str, Any]]:
     """
     Empirically sweep (motion_delta_threshold, tracked_zone_sample_sec, frame_heartbeat_sec)
-    against the stationary loiterer + synthetic MP4 clip to measure frames_gated_out % vs alerts_missed %.
+    against the stationary loiterer + 20-frame real Mixkit aerial clip.
     """
     configs = [
         (0.02, 2.0, 5.0),
-        (0.045, 3.0, 10.0),  # Recommended default
+        (0.045, 3.0, 10.0),  # Default
         (0.08, 5.0, 15.0),
     ]
     rows: list[dict[str, Any]] = []
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        clip_path = generate_sample_patrol_video(Path(tmpdir) / "sweep_clip.mp4", fps=4, duration_sec=6)
+        clip_path = (
+            DEFAULT_REAL_CLIP_PATH
+            if DEFAULT_REAL_CLIP_PATH.exists()
+            else generate_sample_patrol_video(Path(tmpdir) / "sweep_clip.mp4", fps=4, duration_sec=6)
+        )
 
         for motion_th, zone_sample, hb_sec in configs:
             tuned = base_settings.model_copy(
@@ -257,12 +322,13 @@ def sweep_gate_thresholds(
             clip_packets = extract_video_packets(
                 clip_path,
                 run_id=f"sweep-clip-{motion_th}",
-                sample_interval_sec=1.0,
-                max_frames=10,
-                zone="main_gate",
-                start_clock="00:00",
+                sample_interval_sec=1.1,
+                max_frames=20,
+                zone="plaza_intersection",
+                start_clock="12:00",
+                altitude_m=45.0,
             )
-            clip_res = runner.run(clip_packets, scenario_name="sweep_clip", pipeline_mode="hybrid")
+            clip_res = runner.run(clip_packets, scenario_name="sweep_mixkit", pipeline_mode="hybrid")
 
             total_f = loit_res.metrics.total_frames + clip_res.metrics.total_frames
             gated_f = loit_res.metrics.frames_gated_out + clip_res.metrics.frames_gated_out

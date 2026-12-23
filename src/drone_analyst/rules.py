@@ -17,6 +17,7 @@ _STATIC_KEYWORDS = (
 )
 _NOISE_CUES = ("flicker", "shadow", "glare", "wind", "cat", "wildlife", "stray", "tree", "resembling")
 _LOITER_CUES = ("loiter", "lingering", "keypad", "climbing", "door handle", "backpack", "prowling", "access panel")
+_VEHICLE_KEYWORDS = ("truck", "pickup", "f150", "ford", "van", "car", "suv", "sedan", "vehicle")
 
 
 def parse_hour(clock_time: str) -> int:
@@ -232,7 +233,7 @@ def evaluate_policy_rules(
         }
 
     # 3. Suspicious idling / headlights-off vehicle at night
-    if ({"truck", "van", "car"} & labels) and curfew and ("headlights off" in text_blob or "idling" in text_blob):
+    if ({"truck", "pickup", "van", "car", "suv", "vehicle"} & labels) and curfew and ("headlights off" in text_blob or "idling" in text_blob):
         return {
             "severity": "CRITICAL",
             "alert_source": "CONTEXTUAL_VISUAL",
@@ -245,7 +246,7 @@ def evaluate_policy_rules(
     repeat_targets = entered_repeat_entities or []
     for entity_name in repeat_targets:
         cnt = repeat_counts.get(entity_name.lower(), 0)
-        if cnt >= 2 and any(v in entity_name.lower() for v in ("truck", "f150", "van", "car", "vehicle")):
+        if cnt >= 2 and any(v in entity_name.lower() for v in _VEHICLE_KEYWORDS):
             return {
                 "severity": "INFO",
                 "alert_source": "CONTEXTUAL_VISUAL",

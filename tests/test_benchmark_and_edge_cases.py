@@ -72,6 +72,30 @@ def test_qdrant_semantic_reid_handles_vehicle_phrasing_drift(tmp_path):
     # Qdrant Re-ID should merge the second truck sighting into visit #2
     assert any(cnt >= 2 for cnt in res.entity_counts.values())
     assert any("REPEAT_VEHICLE_ENTRY" == a.rule_triggered for a in res.alerts)
+
+    # Cross-label vehicle Re-ID: Frame 0 labeled 'truck', Frame 1 labeled 'car'
+    cross_packets = [
+        FrameTelemetryPacket(
+            run_id="reid-cross-lbl",
+            frame_index=0,
+            timestamp_sec=0.0,
+            clock_time="10:00",
+            zone="garage",
+            motion_score=0.22,
+            simulated_description="Blue Ford F150 truck entering garage.",
+        ),
+        FrameTelemetryPacket(
+            run_id="reid-cross-lbl",
+            frame_index=1,
+            timestamp_sec=20.0,
+            clock_time="15:00",
+            zone="garage",
+            motion_score=0.22,
+            simulated_description="Blue Ford F150 sedan car entering garage.",
+        ),
+    ]
+    cross_res = runner.run(cross_packets, scenario_name="reid_cross_lbl", pipeline_mode="hybrid")
+    assert any(cnt >= 2 for cnt in cross_res.entity_counts.values())
     sqlite_store.close()
 
 

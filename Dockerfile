@@ -15,6 +15,7 @@ COPY requirements.txt pyproject.toml README.md ./
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
 COPY src ./src
+COPY public ./public
 RUN pip install --no-deps -e .
 
 EXPOSE 8000
