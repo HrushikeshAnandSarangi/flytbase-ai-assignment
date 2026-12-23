@@ -35,7 +35,7 @@ class QdrantFrameIndex:
                 cloud_client = QdrantClient(
                     url=settings.qdrant_url,
                     api_key=settings.qdrant_api_key or None,
-                    timeout=10.0,
+                    timeout=30.0,
                 )
                 self.client = cloud_client
                 self.is_cloud = True
@@ -106,10 +106,16 @@ class QdrantFrameIndex:
             "log_line": entry.log_line,
             "critic_status": entry.critic_status,
         }
-        self.client.upsert(
-            collection_name=self.collection_name,
-            points=[models.PointStruct(id=point_id, vector=vector, payload=payload)],
-        )
+        for attempt in range(3):
+            try:
+                self.client.upsert(
+                    collection_name=self.collection_name,
+                    points=[models.PointStruct(id=point_id, vector=vector, payload=payload)],
+                )
+                break
+            except Exception:
+                if attempt == 2:
+                    raise
         return point_id
 
     @staticmethod

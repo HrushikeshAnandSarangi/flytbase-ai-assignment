@@ -95,6 +95,7 @@ class PatrolRunner:
         self.qdrant = qdrant
         self.sqlite_store = sqlite_store
         self.event_callback = event_callback
+        self._frame_images: dict[int, str] = {}
         self.graph = self._compile_graph()
 
     def _emit(self, event_type: str, payload: dict[str, Any]) -> None:
@@ -260,6 +261,8 @@ class PatrolRunner:
 
     def _node_vision_analyze(self, state: PatrolState) -> dict[str, Any]:
         pkt = FrameTelemetryPacket(**state["current_packet"])
+        if not pkt.image_b64 and pkt.frame_index in self._frame_images:
+            pkt = pkt.model_copy(update={"image_b64": self._frame_images[pkt.frame_index]})
         obs = self.llm.analyze_frame(pkt)
         return {
             "current_observation": obs.model_dump(),
@@ -580,11 +583,18 @@ class PatrolRunner:
         run_id = packets[0].run_id if packets else str(uuid.uuid4())[:10]
         started = time.perf_counter()
 
+        # Keep base64 image payloads out of LangGraph PatrolState to prevent bloated LangSmith trace snapshots
+        self._frame_images = {p.frame_index: p.image_b64 for p in packets if p.image_b64}
+        stripped_packets = [
+            (p.model_copy(update={"image_b64": None}) if p.image_b64 else p).model_dump()
+            for p in packets
+        ]
+
         init_state: PatrolState = {
             "run_id": run_id,
             "scenario_name": scenario_name,
             "pipeline_mode": mode,
-            "packets": [p.model_dump() for p in packets],
+            "packets": stripped_packets,
             "cursor": 0,
             "current_packet": None,
             "safety_fired_current": False,

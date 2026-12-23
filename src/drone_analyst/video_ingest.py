@@ -53,7 +53,7 @@ def extract_video_packets(
     zone: str = "main_gate",
     start_clock: str = "00:00",
     altitude_m: float = 16.0,
-    max_width: int = 960,
+    max_width: int = 640,
 ) -> list[FrameTelemetryPacket]:
     """
     Sample frames from a video file at `sample_interval_sec`, compute normalized
@@ -100,7 +100,7 @@ def extract_video_packets(
                     motion_score = round(float(np.mean(diff) / 255.0), 4)
                 prev_gray = gray_blur
 
-                ok_jpg, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+                ok_jpg, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 78])
                 img_b64 = base64.b64encode(buf.tobytes()).decode("ascii") if ok_jpg else None
 
                 t_sec = round(raw_idx / fps, 2)

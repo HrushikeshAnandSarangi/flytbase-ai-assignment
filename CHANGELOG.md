@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-23
+### Fixed
+- Stripped raw `image_b64` blobs from `PatrolState["packets"]` in `src/drone_analyst/graphs/patrol_graph.py` (re-attaching them only in `vision_analyze`), preventing multi-megabyte LangSmith trace bloat and timeouts on 20-frame video runs.
+- Increased Qdrant Cloud client timeout (`30.0s`) and added 3-attempt upsert retry in `src/drone_analyst/storage/qdrant_store.py`.
+
 ## [0.15.0] - 2026-12-23
 ### Added
 - Integrated the real overhead Mixkit aerial clip `public/scene.mp4` (`1280x720`, `22.65s`) as the default video asset in `src/drone_analyst/video_ingest.py`, `src/drone_analyst/app.py`, `Dockerfile`, and the Ops Dashboard UI.
